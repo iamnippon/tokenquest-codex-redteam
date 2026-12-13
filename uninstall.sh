@@ -6,7 +6,7 @@ set -uo pipefail
 command -v systemctl >/dev/null && { systemctl --user disable --now codex-free-proxy 2>/dev/null; }
 rm -f  ~/.config/systemd/user/codex-free-proxy.service
 command -v systemctl >/dev/null && systemctl --user daemon-reload 2>/dev/null
-rm -f  ~/.local/bin/codex-free ~/.local/bin/codex-free-keys ~/.local/bin/codex-free-status \
+rm -f  ~/.local/bin/codex-free ~/.local/bin/codex-free-keys ~/.local/bin/codex-free-status ~/.local/bin/codex-free-splash \
        ~/.local/bin/tokenquest-codex ~/.local/bin/tokenquest-codex-classic \
        ~/.local/bin/tokenquest-codex-game ~/.local/bin/tokenquest-codex-git
 rm -rf ~/.local/share/codex-free-proxy

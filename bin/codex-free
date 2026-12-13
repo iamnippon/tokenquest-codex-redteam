@@ -88,6 +88,11 @@ PY
   -h|--help|help) awk 'NR==1{next} /^#/{sub(/^# ?/,""); print; next} {exit}' "$0"; exit 0 ;;
 esac
 
+# Hacker boot splash (skippable; off with CODEX_SPLASH=0)
+case "${1:-}" in exec|login|logout|mcp|completion|apply) ;; *)
+  if [[ -t 1 && "${CODEX_SPLASH:-1}" != 0 ]]; then "$HOME/.local/bin/codex-free-splash" "${TQ_SPLASH_MODE:-engage}" 2>/dev/null || true; fi ;;
+esac
+
 need_codex
 need_translator
 

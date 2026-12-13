@@ -121,6 +121,8 @@ codex-free stop            stop the Codex translator (restarts on next run)
 ```
 Anything else is passed straight to `codex`, e.g. `codex-free exec "review this repo for auth bugs"`.
 
+A fast hacker **boot splash** plays when the agent starts (matrix rain, a typed `./codex-free --engage`, a `[ OK ]` boot log). Press any key to skip it, run it on its own with `codex-free-splash`, or turn it off with `export CODEX_SPLASH=0`.
+
 ## 🗝️ Your keys stay on your device
 
 **No secret is ever in this repo.** The installer saves each key you paste into `~/.codex-free/tq/<provider>-key`, readable by you alone (`chmod 700`). `.gitignore` blocks every `*-key`, `proxy-key`, `*.log`, `learned.json`, `history.jsonl` and `*.sqlite`, and the project's snapshot tool refuses to commit them. These are the **Codex Edition's own** keys — keep them on a separate account from Token Quest so the two editions never share a free quota.

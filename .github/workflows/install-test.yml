@@ -56,7 +56,7 @@ jobs:
 
       - name: Commands exist and are runnable
         run: |
-          for c in codex-free codex-free-keys codex-free-status tokenquest-codex tokenquest-codex-classic tokenquest-codex-game tokenquest-codex-git; do
+          for c in codex-free codex-free-keys codex-free-status codex-free-splash tokenquest-codex tokenquest-codex-classic tokenquest-codex-game tokenquest-codex-git; do
             test -x ~/.local/bin/$c || { echo "missing $c"; exit 1; }
           done
           for s in codex-free codex-free-keys codex-free-status tokenquest-codex tokenquest-codex-classic tokenquest-codex-git; do
@@ -64,11 +64,12 @@ jobs:
           done
           ~/.local/bin/codex-free models | grep -qi 'Models for' && echo "model list reads shared config ✓"
           CLAUDE_FREE_DIR=~/.codex-free/tq ~/.local/bin/codex-free-status --oneline || true
+          CODEX_SPLASH=0 ~/.local/bin/codex-free-splash && echo "splash present ✓"
 
       - name: Python files compile; configs are valid
         run: |
           VENV=~/.local/share/claude-free-proxy/venv/bin/python
-          $VENV -m py_compile ~/.local/share/claude-free-proxy/usage_logger.py ~/.codex-free/policy.py ~/.local/bin/tokenquest-codex-game
+          $VENV -m py_compile ~/.local/share/claude-free-proxy/usage_logger.py ~/.codex-free/policy.py ~/.local/bin/tokenquest-codex-game ~/.local/bin/codex-free-splash
           $VENV -c "import tomllib; tomllib.load(open('$HOME/.codex-free/config.toml','rb')); print('config.toml valid')"
           $VENV -c "import yaml; yaml.safe_load(open('$HOME/.local/share/claude-free-proxy/config.yaml')); print('config.yaml valid')"
           # policy hook loads under the Codex env flag without error

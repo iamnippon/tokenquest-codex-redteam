@@ -88,10 +88,10 @@ fi
 
 # ---------------------------------------------------------------- 3. commands (bin)
 say "Installing the commands"
-for f in codex-free codex-free-keys codex-free-status tokenquest-codex tokenquest-codex-classic tokenquest-codex-game tokenquest-codex-git; do
+for f in codex-free codex-free-keys codex-free-status codex-free-splash tokenquest-codex tokenquest-codex-classic tokenquest-codex-game tokenquest-codex-git; do
   install -m 755 "$REPO_DIR/bin/$f" "$BIN/$f"
 done
-ok "codex-free, tokenquest-codex, codex-free-keys, codex-free-status + tools"
+ok "codex-free, tokenquest-codex, codex-free-keys, codex-free-status, codex-free-splash + tools"
 
 # ---------------------------------------------------------------- 4. translator (own port 4001)
 say "Codex Edition translator (localhost:4001)"

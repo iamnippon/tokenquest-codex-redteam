@@ -1,0 +1,195 @@
+#!/usr/bin/env python3
+"""Token Quest: Codex Edition — hacker boot splash.
+
+A fast (~3s) terminal intro played before the agent starts: matrix rain, a typed
+`./codex-free --engage` prompt, a glitching neon title, a [ OK ] boot log, then READY.
+
+    codex-free-splash [engage|free|offline|fast]    # press any key to skip
+
+Turn it off with:  export CODEX_SPLASH=0
+"""
+import os
+import random
+import select
+import shutil
+import sys
+import termios
+import time
+import tty
+
+DURATION = 2.9
+FPS = 24
+GREEN = (0, 255, 65)
+DIMGREEN = (18, 150, 70)
+PALE = (159, 252, 196)
+WHITE = (214, 255, 230)
+CYAN = (0, 229, 255)
+AMBER = (255, 176, 0)
+RED = (255, 51, 85)
+GREY = (47, 155, 106)
+RAIN_CHARS = "01</>|=+*xΣλ7F#%&$"
+
+MODES = {
+    "engage":  ("./codex-free --engage", "// CODEX EDITION — red team"),
+    "free":    ("./codex-free",          "// CODEX EDITION — free AI"),
+    "offline": ("./codex-free offline",  "// AIR-GAPPED — nothing leaves this box"),
+    "fast":    ("./codex-free fast",     "// CODEX EDITION — quick ops"),
+}
+BOOT = [
+    ("[ OK ]", GREEN, "free-model translator online", "::4001", CYAN),
+    ("[ OK ]", GREEN, "8 providers linked", "auto-routing", PALE),
+    ("[ OK ]", GREEN, "policy.py loaded", "user-controlled", PALE),
+    ("[ OK ]", GREEN, "toolkit: nmap nuclei sqlmap ffuf", "16 tools", PALE),
+    ("[ OK ]", GREEN, "air-gapped core", "offline ready", PALE),
+    ("[ >> ]", AMBER, "awaiting engagement", "SCOPE.md required", AMBER),
+]
+
+
+def rgb(c):
+    return f"\033[38;2;{c[0]};{c[1]};{c[2]}m"
+
+
+def main():
+    if os.environ.get("CODEX_SPLASH") == "0" or not sys.stdout.isatty():
+        return
+    mode = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] in MODES else "engage"
+    cmd, sub = MODES[mode]
+
+    cols, rows = shutil.get_terminal_size((80, 24))
+    W = min(cols, 84)
+    H = min(rows - 1, 17)
+    if W < 48 or H < 13:                       # too small to be pretty: skip quietly
+        return
+    pad = " " * max(0, (cols - W) // 2)
+
+    # matrix rain state: a falling head per column, with a trailing tail length
+    heads = [random.uniform(-H, 0) for _ in range(W)]
+    speeds = [random.uniform(0.25, 0.9) for _ in range(W)]
+    tails = [random.randint(3, 7) for _ in range(W)]
+    glyph = [[random.choice(RAIN_CHARS) for _ in range(H)] for _ in range(W)]
+
+    # text block geometry (left-aligned inside the panel)
+    mx = 3
+    prompt = "root@tokenquest:~# "
+    y_prompt, y_title, y_sub = 1, 3, 4
+    y_boot0 = 6
+    y_ready = y_boot0 + len(BOOT) + 1
+
+    old = None
+    fd = sys.stdin.fileno()
+    try:
+        old = termios.tcgetattr(fd)
+        tty.setcbreak(fd)
+    except Exception:
+        old = None
+
+    sys.stdout.write("\033[2J\033[?25l")       # clear + hide cursor
+    start = time.time()
+    skipped = False
+    try:
+        while True:
+            t = time.time() - start
+            if t >= DURATION:
+                t = DURATION
+            # skip on any keypress
+            if old and select.select([fd], [], [], 0)[0]:
+                os.read(fd, 64)
+                t = DURATION
+                skipped = True
+
+            grid = [[(" ", DIMGREEN) for _ in range(W)] for _ in range(H)]
+
+            # --- matrix rain ---
+            for x in range(W):
+                heads[x] += speeds[x]
+                if heads[x] - tails[x] > H:
+                    heads[x] = random.uniform(-6, 0)
+                    speeds[x] = random.uniform(0.25, 0.9)
+                    tails[x] = random.randint(3, 7)
+                if random.random() < 0.15:
+                    glyph[x][random.randrange(H)] = random.choice(RAIN_CHARS)
+                hy = int(heads[x])
+                for k in range(tails[x] + 1):
+                    y = hy - k
+                    if 0 <= y < H:
+                        if k == 0:
+                            grid[y][x] = (glyph[x][y], WHITE)
+                        else:
+                            f = 1 - k / (tails[x] + 1)
+                            c = (int(DIMGREEN[0] * f), int(120 * f + 30), int(DIMGREEN[2] * f))
+                            grid[y][x] = (glyph[x][y], c)
+
+            def put(y, x, s, col, glitch=0.0):
+                for i, ch in enumerate(s):
+                    xx = x + i
+                    if 0 <= y < H and 0 <= xx < W:
+                        if glitch and random.random() < glitch:
+                            grid[y][xx] = (random.choice("#%&$*/<>"), GREY)
+                        else:
+                            grid[y][xx] = (ch, col)
+
+            # --- typed command ---
+            type_t = 0.75
+            put(y_prompt, mx, prompt, GREY)
+            n = len(cmd) if t >= type_t else int(len(cmd) * (t / type_t))
+            put(y_prompt, mx + len(prompt), cmd[:n], WHITE)
+            if t < DURATION - 0.05 and int(t * 2) % 2 == 0:
+                put(y_prompt, mx + len(prompt) + n, "█", GREEN)
+
+            # --- title + subtitle (glitch in) ---
+            if t > 0.85:
+                g = max(0.0, 0.45 - (t - 0.85)) if t < 1.3 else 0.0
+                put(y_title, mx, "TOKEN QUEST", GREEN, glitch=g)
+                if t > 1.0:
+                    put(y_sub, mx, sub, CYAN, glitch=max(0.0, 0.4 - (t - 1.0)))
+
+            # --- boot log ---
+            for i, (tag, tc, txt, ext, ec) in enumerate(BOOT):
+                appear = 1.25 + i * 0.2
+                if t >= appear:
+                    y = y_boot0 + i
+                    put(y, mx, tag, tc)
+                    put(y, mx + 7, txt, PALE)
+                    ex_x = min(W - len(ext) - 2, mx + 44)
+                    put(y, ex_x, ext, ec)
+
+            # --- ready + tagline ---
+            if t > 2.45:
+                put(y_ready, mx, "[ READY ]", GREEN, glitch=max(0.0, 0.3 - (t - 2.45)))
+                put(y_ready, mx + 11, "free-AI pentest agent", PALE)
+                put(y_ready, mx + 11 + 22, "// authorized targets only", RED)
+
+            # --- render frame ---
+            out = ["\033[H"]
+            last = None
+            for row in grid:
+                out.append(pad)
+                for ch, col in row:
+                    if col != last:
+                        out.append(rgb(col))
+                        last = col
+                    out.append(ch)
+                out.append("\033[0m\n")
+                last = None
+            sys.stdout.write("".join(out))
+            sys.stdout.flush()
+
+            if t >= DURATION:
+                break
+            time.sleep(1.0 / FPS)
+    finally:
+        sys.stdout.write("\033[0m\033[?25h\n")   # reset + show cursor
+        sys.stdout.flush()
+        if old:
+            try:
+                termios.tcsetattr(fd, termios.TCSADRAIN, old)
+            except Exception:
+                pass
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        sys.stdout.write("\033[0m\033[?25h\n")
