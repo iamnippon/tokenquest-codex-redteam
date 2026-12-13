@@ -77,7 +77,7 @@ Header: **PLAYBOOKS [H]** · **MONITOR [M]** (live "which AI answered + tokens")
 
 ## 📖 Playbooks
 
-Step-by-step guides built into the launcher (press **H**):
+Step-by-step guides built into the launcher (press **H**) — also readable here: **[docs/GUIDE.md](docs/GUIDE.md)**.
 
 | | |
 |---|---|
