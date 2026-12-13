@@ -85,6 +85,8 @@ Header: **PLAYBOOKS [H]** · **MONITOR [M]** (live "which AI answered + tokens")
 
 Step-by-step guides built into the launcher (press **H**) — also readable here: **[docs/GUIDE.md](docs/GUIDE.md)**.
 
+![The PLAYBOOKS screen](docs/screenshots/guide.png)
+
 | | |
 |---|---|
 | 🚀 First mission: how it works | 🧪 Practise safely: build a lab |
@@ -96,6 +98,8 @@ Step-by-step guides built into the launcher (press **H**) — also readable here
 ## 🧰 Pentest toolkit
 
 One click in the **TOOLKIT** tile installs the staples — **nmap, sqlmap, ffuf, gobuster, nikto** and more from your package manager, plus **nuclei** and **subfinder** downloaded straight from ProjectDiscovery with **SHA-256 verification**. The agent knows how to drive them and read their output.
+
+![The TOOLKIT screen](docs/screenshots/toolkit.png)
 
 ## 🔒 Offline & air-gapped
 
@@ -166,6 +170,8 @@ Installing the Codex Edition updates the shared translator files (`config.yaml`,
 ~/tokenquest-codex/uninstall.sh
 ```
 Keeps your keys/records (`~/.codex-free`), Token Quest, the Codex CLI, and Ollama. To remove the keys too: `rm -rf ~/.codex-free`.
+
+![The ABOUT screen](docs/screenshots/about.png)
 
 ## 📄 Licence & disclaimer
 

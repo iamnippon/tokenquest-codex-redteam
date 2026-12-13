@@ -1819,15 +1819,32 @@ class App(Gtk.Application):
                 self.css_done = True
             win = Launcher(self)
         win.present()
-        if len(sys.argv) > 2 and sys.argv[1] == "--snapshot":   # testing: save a picture of the window, then quit
-            GLib.timeout_add(3500, self.snapshot, win, sys.argv[2])
+        if "--snapshot" in sys.argv:          # save a picture of the window, then quit (for docs)
+            a = sys.argv
+            path = a[a.index("--snapshot") + 1]
+            screen = a[a.index("--screen") + 1] if "--screen" in a else None
+            GLib.timeout_add(3200, self._snap_open, win, path, screen)
+
+    SCREENS = {"guide": "do_guide", "playbooks": "do_guide", "toolkit": "do_toolkit",
+               "policy": "do_policy", "keys": "do_keys", "energy": "do_usage",
+               "usage": "do_usage", "about": "do_about", "setup": "do_setup",
+               "engage": "confirm_engage"}
+
+    def _snap_open(self, win, path, screen):
+        # optionally open a screen inside the window, let it settle, then capture
+        if screen:
+            m = self.SCREENS.get(screen)
+            if m and hasattr(win, m):
+                try:
+                    getattr(win, m)()
+                except Exception as e:
+                    sys.stderr.write("screen %s failed: %s\n" % (screen, e))
+            default = "3000" if screen in ("energy", "usage") else "1500"
+            GLib.timeout_add(int(os.environ.get("SNAPDELAY", default)), self.snapshot, win, path)
+            return False
+        return self.snapshot(win, path)
 
     def snapshot(self, win, path):
-        if len(sys.argv) > 3:                      # optional: open a screen first (e.g. "local")
-            win.start(sys.argv[3])
-            sys.argv = sys.argv[:3]
-            GLib.timeout_add(int(os.environ.get("SNAPDELAY", "2500")), self.snapshot, win, path)
-            return False
         paint = Gtk.WidgetPaintable.new(win)
         w, h = win.get_width(), win.get_height()
         snap = Gtk.Snapshot()
