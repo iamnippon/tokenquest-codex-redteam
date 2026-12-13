@@ -77,6 +77,8 @@ say "OpenAI Codex CLI"
 export PATH="$BIN:$HOME/.npm-global/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 if command -v codex >/dev/null; then
   ok "Already installed: $(codex --version 2>/dev/null | head -1)"
+elif [[ "${TQC_SKIP_CODEX:-0}" == 1 ]]; then
+  warn "Skipping Codex CLI install (TQC_SKIP_CODEX=1)."
 elif [[ "$TEST" != 1 ]] && command -v npm >/dev/null; then
   echo "Installing @openai/codex ..."
   npm install -g @openai/codex || warn "Codex CLI did not install. Install it later:  npm install -g @openai/codex"

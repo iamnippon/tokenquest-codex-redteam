@@ -4,6 +4,8 @@ The same step-by-step guides built into the launcher (press **H**). Each one say
 
 > ⚠️ **Authorized targets only.** The agent checks `SCOPE.md` before any active action. Test only systems you own or have written permission to test.
 
+<!-- Generated from launcher/guide.json by scripts/make-guide-md.py — do not edit by hand. -->
+
 ## Contents
 
 - [🚀 First mission: how it works](#first-mission-how-it-works) — What the modes are, and how one engagement goes from start to report.

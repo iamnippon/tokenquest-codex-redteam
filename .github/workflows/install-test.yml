@@ -1,0 +1,143 @@
+name: Install test
+
+# Installs the Token Quest base, then the Codex Edition add-on, on a fresh Linux
+# machine, brings up the Codex translator (localhost:4001) and checks it answers.
+# No API keys are used — it only checks the setup itself. A Windows job checks the
+# Windows side of setup.ps1 (commands, PATH entry, shortcuts) and removes it again.
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CLAUDE_FREE_OFFLINE: n     # base installer: skip offline-model downloads
+      CLAUDE_FREE_DOCS: n        # base installer: skip document tools
+      TQC_SKIP_CODEX: '1'        # don't npm-install the Codex CLI in CI (not needed to test the setup)
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Allow user services (runners have no login session)
+        run: |
+          sudo loginctl enable-linger "$USER"
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
+          for _ in $(seq 1 20); do [ -S "/run/user/$(id -u)/bus" ] && break; sleep 1; done
+
+      - name: Install the Token Quest base (shared free-model engine)
+        run: curl -fsSL https://raw.githubusercontent.com/iamnippon/tokenquest/main/setup.sh | bash < /dev/null
+
+      - name: Install the Codex Edition add-on
+        run: ./install.sh < /dev/null
+
+      - name: Codex translator starts and answers on :4001
+        run: |
+          systemctl --user start codex-free-proxy
+          for _ in $(seq 1 45); do curl -sf -m 2 http://127.0.0.1:4001/health/liveliness && break; sleep 2; done
+          curl -sf http://127.0.0.1:4001/health/liveliness
+          echo
+          curl -sf -H "Authorization: Bearer $(cat ~/.codex-free/tq/proxy-key)" http://127.0.0.1:4001/v1/models \
+            | tee /tmp/models.json | head -c 400; echo
+          grep -q '"id"' /tmp/models.json && echo "translator serves models ✓"
+
+      - name: Keys are separate from Token Quest, and on-device only
+        run: |
+          test -s ~/.codex-free/tq/proxy-key
+          test -d ~/.codex-free/tq && [ "$(stat -c '%a' ~/.codex-free/tq)" = 700 ]
+          # the Codex proxy-key must differ from Token Quest's (own keyring)
+          if [ -s ~/.claude-free/proxy-key ]; then
+            ! diff -q ~/.codex-free/tq/proxy-key ~/.claude-free/proxy-key >/dev/null && echo "separate keyrings ✓"
+          fi
+          # no key/log files escaped into the repo checkout
+          ! git ls-files | grep -E -e '-key$' -e 'proxy-key' -e '\.log$' -e '\.sqlite' && echo "repo clean ✓"
+
+      - name: Commands exist and are runnable
+        run: |
+          for c in codex-free codex-free-keys codex-free-status tokenquest-codex tokenquest-codex-classic tokenquest-codex-game tokenquest-codex-git; do
+            test -x ~/.local/bin/$c || { echo "missing $c"; exit 1; }
+          done
+          for s in codex-free codex-free-keys codex-free-status tokenquest-codex tokenquest-codex-classic tokenquest-codex-git; do
+            bash -n ~/.local/bin/$s
+          done
+          ~/.local/bin/codex-free models | grep -qi 'Models for' && echo "model list reads shared config ✓"
+          CLAUDE_FREE_DIR=~/.codex-free/tq ~/.local/bin/codex-free-status --oneline || true
+
+      - name: Python files compile; configs are valid
+        run: |
+          VENV=~/.local/share/claude-free-proxy/venv/bin/python
+          $VENV -m py_compile ~/.local/share/claude-free-proxy/usage_logger.py ~/.codex-free/policy.py ~/.local/bin/tokenquest-codex-game
+          $VENV -c "import tomllib; tomllib.load(open('$HOME/.codex-free/config.toml','rb')); print('config.toml valid')"
+          $VENV -c "import yaml; yaml.safe_load(open('$HOME/.local/share/claude-free-proxy/config.yaml')); print('config.yaml valid')"
+          # policy hook loads under the Codex env flag without error
+          CODEX_POLICY=~/.codex-free/policy.py CLAUDE_FREE_DIR=~/.codex-free/tq $VENV -c "
+          import importlib.util, os
+          spec = importlib.util.spec_from_file_location('policy', os.path.expanduser('~/.codex-free/policy.py'))
+          m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+          assert hasattr(m, 'before_request') and hasattr(m, 'after_response'); print('policy.py hooks ok')"
+
+      - name: GTK launcher imports; menu entry templated
+        run: |
+          python3 -c "import gi; gi.require_version('Gtk','4.0'); from gi.repository import Gtk; print('GTK', Gtk.get_major_version())"
+          grep -q "Exec=$HOME/.local/bin/tokenquest-codex" ~/.local/share/applications/tokenquest-codex.desktop && echo "desktop path templated ✓"
+          test -f ~/.local/share/icons/tokenquest-codex.svg
+          systemctl --user cat codex-free-proxy >/dev/null && echo "service unit installed ✓"
+
+      - name: docs/GUIDE.md is in sync with guide.json
+        run: |
+          cp docs/GUIDE.md /tmp/GUIDE.md
+          python3 scripts/make-guide-md.py
+          diff /tmp/GUIDE.md docs/GUIDE.md && echo "guide in sync ✓"
+
+      - name: Uninstall removes the add-on
+        run: |
+          ./uninstall.sh
+          test ! -e ~/.local/bin/codex-free
+          test ! -e ~/.local/bin/tokenquest-codex
+          test ! -e ~/.config/systemd/user/codex-free-proxy.service
+          sleep 3; ! curl -s -m 2 http://127.0.0.1:4001/health/liveliness && echo "translator stopped ✓"
+          # add-on removed, but the user's keyring is kept
+          test -d ~/.codex-free && echo "keys kept ✓"
+
+  windows:
+    # GitHub's Windows runners can't run Ubuntu in WSL, so this checks the Windows side of
+    # setup.ps1: making the commands, PATH entry and shortcuts, then removing them (TQC_TEST=1).
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Windows parts of setup.ps1
+        shell: powershell
+        env:
+          TQC_TEST: '1'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          powershell -NoProfile -ExecutionPolicy Bypass -File setup.ps1
+          $b = Join-Path $env:LOCALAPPDATA 'TokenQuestCodex\bin'
+          foreach ($c in 'codex-free','codex-free-keys','codex-free-status','tokenquest-codex') {
+            if (-not (Test-Path "$b\$c.cmd")) { throw "missing $c.cmd" }
+          }
+          Get-Content "$b\codex-free.cmd"
+          if ((Get-Content -Raw "$b\codex-free.cmd") -notmatch 'codex-free') { throw 'unexpected command line' }
+          if (-not (([Environment]::GetEnvironmentVariable('Path','User') -split ';') -contains $b)) { throw 'bin folder not on PATH' }
+          $sh = New-Object -ComObject WScript.Shell
+          foreach ($l in (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Token Quest Codex Edition.lnk'),
+                         (Join-Path ([Environment]::GetFolderPath('Programs')) 'Token Quest Codex Edition.lnk')) {
+            if (-not (Test-Path $l)) { throw "no shortcut $l" }
+            $s = $sh.CreateShortcut($l)
+            if ($s.TargetPath -notmatch 'tokenquest-codex\.cmd') { throw 'shortcut does not start the launcher' }
+          }
+          'windows parts ok'
+      - name: The way users run it (irm | iex), then remove
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:TQC_TEST = '1';   Get-Content -Raw setup.ps1 | Invoke-Expression
+          $env:TQC_REMOVE = '1'; Get-Content -Raw setup.ps1 | Invoke-Expression
+          $b = Join-Path $env:LOCALAPPDATA 'TokenQuestCodex\bin'
+          if (Test-Path $b) { throw 'bin folder not removed' }
+          if (([Environment]::GetEnvironmentVariable('Path','User') -split ';') -contains $b) { throw 'PATH entry not removed' }
+          if (Test-Path (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Token Quest Codex Edition.lnk')) { throw 'shortcut not removed' }
+          'removed cleanly'
