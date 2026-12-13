@@ -81,6 +81,10 @@ A hacker-terminal (GTK) launcher with these tiles — press the key in brackets:
 
 Header: **PLAYBOOKS [H]** · **MONITOR [M]** (live "which AI answered + tokens") · **ABOUT [A]**.
 
+![The ENGAGEMENT screen — scoped, authorized-only](docs/screenshots/engage.png)
+
+![The ENERGY meter — free fuel left per provider](docs/screenshots/energy.png)
+
 ## 📖 Playbooks
 
 Step-by-step guides built into the launcher (press **H**) — also readable here: **[docs/GUIDE.md](docs/GUIDE.md)**.
