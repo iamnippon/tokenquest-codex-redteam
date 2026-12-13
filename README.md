@@ -17,6 +17,8 @@
 
 > ⚠️ **For authorized security testing only.** Use it against systems you own or have **written permission** to test (engagements, CTFs, your own labs). You are responsible for staying in scope and within the law. **Unofficial community project — not affiliated with OpenAI or Anthropic.**
 
+![Token Quest: Codex Edition — boot sequence](docs/banner.svg)
+
 ---
 
 ## ⚡ Quick start

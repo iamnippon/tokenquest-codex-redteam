@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 360" width="840" height="360" role="img" aria-label="Token Quest: Codex Edition">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#05090c"/><stop offset="1" stop-color="#02050a"/></linearGradient>
+    <pattern id="scan" width="4" height="4" patternUnits="userSpaceOnUse"><rect width="4" height="1" fill="#0affa0" fill-opacity="0.05"/></pattern>
+    <filter id="glow" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="3.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+    <clipPath id="frame"><rect x="2" y="2" width="836" height="356" rx="14"/></clipPath>
+    <style>
+    text{font-family:'DejaVu Sans Mono','Courier New',monospace;letter-spacing:.5px}
+    .rain{fill:#12d14a;animation-name:fall;animation-timing-function:linear;animation-iteration-count:infinite}
+    @keyframes fall{from{transform:translateY(0)}to{transform:translateY(380px)}}
+    .cmd{clip-path:inset(0 100% 0 0);animation:type 11s linear infinite}
+    @keyframes type{0%,2%{clip-path:inset(0 100% 0 0)}17%{clip-path:inset(0 0 0 0)}90%{clip-path:inset(0 0 0 0)}93%,100%{clip-path:inset(0 100% 0 0)}}
+    .cur{animation:blink 1s steps(1) infinite}
+    @keyframes blink{0%,49%{opacity:1}50%,100%{opacity:0}}
+    .title{opacity:0;animation:tin 11s ease-out infinite}
+    @keyframes tin{0%,18%{opacity:0}21%{opacity:1}22%{opacity:.35}24%{opacity:1}60%{opacity:1}62%{opacity:.6}64%{opacity:1}90%{opacity:1}94%,100%{opacity:0}}
+    .sub{opacity:0;animation:subin 11s ease-out infinite}
+    @keyframes subin{0%,22%{opacity:0}26%{opacity:1}90%{opacity:1}94%,100%{opacity:0}}
+    .ln{opacity:0}
+@keyframes ln1{0%,26%{opacity:0}29%{opacity:1}90%{opacity:1}94%,100%{opacity:0}}
+    .l1{animation:ln1 11s linear infinite}
+@keyframes ln2{0%,29%{opacity:0}32%{opacity:1}90%{opacity:1}94%,100%{opacity:0}}
+    .l2{animation:ln2 11s linear infinite}
+@keyframes ln3{0%,32%{opacity:0}35%{opacity:1}90%{opacity:1}94%,100%{opacity:0}}
+    .l3{animation:ln3 11s linear infinite}
+@keyframes ln4{0%,35%{opacity:0}38%{opacity:1}90%{opacity:1}94%,100%{opacity:0}}
+    .l4{animation:ln4 11s linear infinite}
+@keyframes ln5{0%,38%{opacity:0}41%{opacity:1}90%{opacity:1}94%,100%{opacity:0}}
+    .l5{animation:ln5 11s linear infinite}
+@keyframes ln6{0%,41%{opacity:0}44%{opacity:1}90%{opacity:1}94%,100%{opacity:0}}
+    .l6{animation:ln6 11s linear infinite}
+
+    .ready{opacity:0;animation:rin 11s ease-out infinite}
+    @keyframes rin{0%,70%{opacity:0}74%{opacity:1}76%{opacity:.4}78%{opacity:1}90%{opacity:1}94%,100%{opacity:0}}
+    .tag{opacity:0;animation:tagin 11s ease-out infinite}
+    @keyframes tagin{0%,76%{opacity:0}80%{opacity:1}90%{opacity:1}94%,100%{opacity:0}}
+</style>
+  </defs>
+  <rect width="840" height="360" rx="16" fill="url(#bg)"/>
+  <g clip-path="url(#frame)">
+    <g opacity="0.5"><text class="rain" style="animation-duration:4.4s;animation-delay:-5.1s" x="20" y="-10" font-size="15"><tspan x="20" dy="0" fill-opacity="0.70">1</tspan><tspan x="20" dy="16" fill-opacity="0.62">/</tspan><tspan x="20" dy="16" fill-opacity="0.54">|</tspan><tspan x="20" dy="16" fill-opacity="0.46">7</tspan><tspan x="20" dy="16" fill-opacity="0.38">1</tspan><tspan x="20" dy="16" fill-opacity="0.30">#</tspan><tspan x="20" dy="16" fill-opacity="0.22">*</tspan><tspan x="20" dy="16" fill-opacity="0.14">1</tspan><tspan x="20" dy="16" fill-opacity="0.12">/</tspan><tspan x="20" dy="16" fill-opacity="0.12">¦</tspan><tspan x="20" dy="16" fill-opacity="0.90">¦</tspan></text>
+<text class="rain" style="animation-duration:3.6s;animation-delay:-5.5s" x="82" y="-10" font-size="15"><tspan x="82" dy="0" fill-opacity="0.70">1</tspan><tspan x="82" dy="16" fill-opacity="0.62">|</tspan><tspan x="82" dy="16" fill-opacity="0.54">≡</tspan><tspan x="82" dy="16" fill-opacity="0.46">1</tspan><tspan x="82" dy="16" fill-opacity="0.38">F</tspan><tspan x="82" dy="16" fill-opacity="0.30">1</tspan><tspan x="82" dy="16" fill-opacity="0.22">≡</tspan><tspan x="82" dy="16" fill-opacity="0.14">1</tspan><tspan x="82" dy="16" fill-opacity="0.90">=</tspan></text>
+<text class="rain" style="animation-duration:4.3s;animation-delay:-5.1s" x="143" y="-10" font-size="15"><tspan x="143" dy="0" fill-opacity="0.70">Σ</tspan><tspan x="143" dy="16" fill-opacity="0.62">+</tspan><tspan x="143" dy="16" fill-opacity="0.54">|</tspan><tspan x="143" dy="16" fill-opacity="0.46">*</tspan><tspan x="143" dy="16" fill-opacity="0.38">7</tspan><tspan x="143" dy="16" fill-opacity="0.90">|</tspan></text>
+<text class="rain" style="animation-duration:5.1s;animation-delay:-5.6s" x="205" y="-10" font-size="15"><tspan x="205" dy="0" fill-opacity="0.70">*</tspan><tspan x="205" dy="16" fill-opacity="0.62">▚</tspan><tspan x="205" dy="16" fill-opacity="0.54">¦</tspan><tspan x="205" dy="16" fill-opacity="0.46">λ</tspan><tspan x="205" dy="16" fill-opacity="0.38">░</tspan><tspan x="205" dy="16" fill-opacity="0.90">░</tspan></text>
+<text class="rain" style="animation-duration:4.5s;animation-delay:-4.5s" x="266" y="-10" font-size="15"><tspan x="266" dy="0" fill-opacity="0.70">≡</tspan><tspan x="266" dy="16" fill-opacity="0.62">/</tspan><tspan x="266" dy="16" fill-opacity="0.54">Σ</tspan><tspan x="266" dy="16" fill-opacity="0.46">#</tspan><tspan x="266" dy="16" fill-opacity="0.38">▚</tspan><tspan x="266" dy="16" fill-opacity="0.30">λ</tspan><tspan x="266" dy="16" fill-opacity="0.90">░</tspan></text>
+<text class="rain" style="animation-duration:4.3s;animation-delay:-0.1s" x="328" y="-10" font-size="15"><tspan x="328" dy="0" fill-opacity="0.70">#</tspan><tspan x="328" dy="16" fill-opacity="0.62">¦</tspan><tspan x="328" dy="16" fill-opacity="0.54">+</tspan><tspan x="328" dy="16" fill-opacity="0.46">λ</tspan><tspan x="328" dy="16" fill-opacity="0.38">=</tspan><tspan x="328" dy="16" fill-opacity="0.90">▚</tspan></text>
+<text class="rain" style="animation-duration:4.7s;animation-delay:-0.2s" x="389" y="-10" font-size="15"><tspan x="389" dy="0" fill-opacity="0.70">λ</tspan><tspan x="389" dy="16" fill-opacity="0.62">λ</tspan><tspan x="389" dy="16" fill-opacity="0.54">7</tspan><tspan x="389" dy="16" fill-opacity="0.46">▚</tspan><tspan x="389" dy="16" fill-opacity="0.38">░</tspan><tspan x="389" dy="16" fill-opacity="0.90">/</tspan></text>
+<text class="rain" style="animation-duration:6.0s;animation-delay:-0.3s" x="451" y="-10" font-size="15"><tspan x="451" dy="0" fill-opacity="0.70">/</tspan><tspan x="451" dy="16" fill-opacity="0.62">1</tspan><tspan x="451" dy="16" fill-opacity="0.54">Σ</tspan><tspan x="451" dy="16" fill-opacity="0.46">░</tspan><tspan x="451" dy="16" fill-opacity="0.38">Σ</tspan><tspan x="451" dy="16" fill-opacity="0.30">F</tspan><tspan x="451" dy="16" fill-opacity="0.22">7</tspan><tspan x="451" dy="16" fill-opacity="0.14">0</tspan><tspan x="451" dy="16" fill-opacity="0.90">░</tspan></text>
+<text class="rain" style="animation-duration:4.5s;animation-delay:-2.3s" x="512" y="-10" font-size="15"><tspan x="512" dy="0" fill-opacity="0.70">1</tspan><tspan x="512" dy="16" fill-opacity="0.62">*</tspan><tspan x="512" dy="16" fill-opacity="0.54">Σ</tspan><tspan x="512" dy="16" fill-opacity="0.46">=</tspan><tspan x="512" dy="16" fill-opacity="0.38">≡</tspan><tspan x="512" dy="16" fill-opacity="0.30">F</tspan><tspan x="512" dy="16" fill-opacity="0.22">F</tspan><tspan x="512" dy="16" fill-opacity="0.14">▚</tspan><tspan x="512" dy="16" fill-opacity="0.90">/</tspan></text>
+<text class="rain" style="animation-duration:3.9s;animation-delay:-3.6s" x="574" y="-10" font-size="15"><tspan x="574" dy="0" fill-opacity="0.70">=</tspan><tspan x="574" dy="16" fill-opacity="0.62">¦</tspan><tspan x="574" dy="16" fill-opacity="0.54">x</tspan><tspan x="574" dy="16" fill-opacity="0.46">¦</tspan><tspan x="574" dy="16" fill-opacity="0.38">7</tspan><tspan x="574" dy="16" fill-opacity="0.30">F</tspan><tspan x="574" dy="16" fill-opacity="0.22">≡</tspan><tspan x="574" dy="16" fill-opacity="0.90">=</tspan></text>
+<text class="rain" style="animation-duration:3.7s;animation-delay:-5.1s" x="635" y="-10" font-size="15"><tspan x="635" dy="0" fill-opacity="0.70">≡</tspan><tspan x="635" dy="16" fill-opacity="0.62">0</tspan><tspan x="635" dy="16" fill-opacity="0.54">▚</tspan><tspan x="635" dy="16" fill-opacity="0.46">+</tspan><tspan x="635" dy="16" fill-opacity="0.38">x</tspan><tspan x="635" dy="16" fill-opacity="0.30">Σ</tspan><tspan x="635" dy="16" fill-opacity="0.22">0</tspan><tspan x="635" dy="16" fill-opacity="0.14">=</tspan><tspan x="635" dy="16" fill-opacity="0.12">¦</tspan><tspan x="635" dy="16" fill-opacity="0.12">7</tspan><tspan x="635" dy="16" fill-opacity="0.90">λ</tspan></text>
+<text class="rain" style="animation-duration:6.4s;animation-delay:-1.9s" x="697" y="-10" font-size="15"><tspan x="697" dy="0" fill-opacity="0.70">1</tspan><tspan x="697" dy="16" fill-opacity="0.62">░</tspan><tspan x="697" dy="16" fill-opacity="0.54">F</tspan><tspan x="697" dy="16" fill-opacity="0.46">F</tspan><tspan x="697" dy="16" fill-opacity="0.38">F</tspan><tspan x="697" dy="16" fill-opacity="0.30">F</tspan><tspan x="697" dy="16" fill-opacity="0.22">|</tspan><tspan x="697" dy="16" fill-opacity="0.14">▚</tspan><tspan x="697" dy="16" fill-opacity="0.12">F</tspan><tspan x="697" dy="16" fill-opacity="0.90">1</tspan></text>
+<text class="rain" style="animation-duration:4.0s;animation-delay:-0.1s" x="758" y="-10" font-size="15"><tspan x="758" dy="0" fill-opacity="0.70">+</tspan><tspan x="758" dy="16" fill-opacity="0.62">|</tspan><tspan x="758" dy="16" fill-opacity="0.54">λ</tspan><tspan x="758" dy="16" fill-opacity="0.46">1</tspan><tspan x="758" dy="16" fill-opacity="0.38">|</tspan><tspan x="758" dy="16" fill-opacity="0.30">0</tspan><tspan x="758" dy="16" fill-opacity="0.22">=</tspan><tspan x="758" dy="16" fill-opacity="0.14">|</tspan><tspan x="758" dy="16" fill-opacity="0.90">7</tspan></text>
+<text class="rain" style="animation-duration:5.3s;animation-delay:-5.6s" x="820" y="-10" font-size="15"><tspan x="820" dy="0" fill-opacity="0.70">F</tspan><tspan x="820" dy="16" fill-opacity="0.62">=</tspan><tspan x="820" dy="16" fill-opacity="0.54">x</tspan><tspan x="820" dy="16" fill-opacity="0.46">7</tspan><tspan x="820" dy="16" fill-opacity="0.38">7</tspan><tspan x="820" dy="16" fill-opacity="0.30">▚</tspan><tspan x="820" dy="16" fill-opacity="0.90">|</tspan></text></g>
+    <rect width="840" height="360" fill="url(#scan)"/>
+    <circle cx="26" cy="24" r="5" fill="#ff5f56"/><circle cx="44" cy="24" r="5" fill="#ffbd2e"/><circle cx="62" cy="24" r="5" fill="#27c93f"/>
+    <text x="800" y="28" text-anchor="end" font-size="12" fill="#2f9b6a">tokenquest://codex-edition</text>
+    <text x="40" y="66" font-size="15" fill="#2f9b6a">root@tokenquest</text>
+    <text x="196" y="66" font-size="15" fill="#2f9b6a">:~#</text>
+    <g class="cmd"><text x="228" y="66" font-size="15" fill="#d6ffe6">./codex-free --engage</text></g>
+    <rect class="cur" x="415" y="55" width="9" height="15" fill="#00ff41"/>
+    <g class="title" filter="url(#glow)"><text x="40" y="128" font-size="46" font-weight="bold" fill="#00ff41" letter-spacing="2">TOKEN&#160;QUEST</text></g>
+    <text class="sub" x="44" y="156" font-size="18" fill="#00e5ff" letter-spacing="4">// CODEX EDITION &#8212; red team</text>
+    <g class="ln l1"><text x="40" y="196" font-size="14.5" fill="#00ff41">[ OK ]</text><text x="92" y="196" font-size="14.5" fill="#9ffcc4">free-model translator online</text><text x="430" y="196" font-size="13" fill="#00e5ff" fill-opacity="0.85">::4001</text></g>
+<g class="ln l2"><text x="40" y="219" font-size="14.5" fill="#00ff41">[ OK ]</text><text x="92" y="219" font-size="14.5" fill="#9ffcc4">8 providers linked</text><text x="430" y="219" font-size="13" fill="#7CFFB0" fill-opacity="0.85">auto-routing</text></g>
+<g class="ln l3"><text x="40" y="242" font-size="14.5" fill="#00ff41">[ OK ]</text><text x="92" y="242" font-size="14.5" fill="#9ffcc4">policy.py loaded</text><text x="430" y="242" font-size="13" fill="#7CFFB0" fill-opacity="0.85">user-controlled</text></g>
+<g class="ln l4"><text x="40" y="265" font-size="14.5" fill="#00ff41">[ OK ]</text><text x="92" y="265" font-size="14.5" fill="#9ffcc4">toolkit: nmap nuclei sqlmap ffuf</text><text x="430" y="265" font-size="13" fill="#7CFFB0" fill-opacity="0.85">16 tools</text></g>
+<g class="ln l5"><text x="40" y="288" font-size="14.5" fill="#00ff41">[ OK ]</text><text x="92" y="288" font-size="14.5" fill="#9ffcc4">air-gapped core</text><text x="430" y="288" font-size="13" fill="#7CFFB0" fill-opacity="0.85">offline ready</text></g>
+<g class="ln l6"><text x="40" y="311" font-size="14.5" fill="#ffb000">[ &gt;&gt; ]</text><text x="92" y="311" font-size="14.5" fill="#9ffcc4">awaiting engagement</text><text x="430" y="311" font-size="13" fill="#ffb000" fill-opacity="0.85">SCOPE.md required</text></g>
+    <g class="ready"><rect x="40" y="326" width="96" height="22" rx="5" fill="none" stroke="#00ff41" stroke-opacity="0.8"/><text x="88" y="341" text-anchor="middle" font-size="13" fill="#00ff41" letter-spacing="3">READY</text></g>
+    <text class="tag" x="150" y="341" font-size="13" fill="#9ffcc4">free-AI pentest agent<tspan fill="#ff3355">&#160;&#160;// authorized targets only</tspan></text>
+  </g>
+  <rect x="1.5" y="1.5" width="837" height="357" rx="15" fill="none" stroke="#0aff88" stroke-opacity="0.25"/>
+</svg>
