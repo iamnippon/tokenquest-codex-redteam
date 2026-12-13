@@ -1,0 +1,178 @@
+#!/usr/bin/env python3
+"""Token Quest: Codex Edition — which free AI answered, and how many tokens a task used.
+
+Codex (unlike Claude Code) has no status-line hook, so this reads the translator's own
+per-request log (~/.codex-free/tq/usage.log, one JSON line per model attempt) and shows
+the same facts Token Quest shows for Claude: which provider wrote the latest reply, and
+the tokens used — for the current task and for the whole session.
+
+    codex-free-status            live view, refreshes until you press Ctrl-C
+    codex-free-status --oneline  one compact line (for a tmux status bar); prints and exits
+    codex-free-status --summary  one block for THIS SESSION, then exit (used on Codex exit)
+    codex-free-status --since EPOCH   count only requests at/after EPOCH (a task/session start)
+
+Nothing is sent anywhere; it only reads a local file.
+"""
+import json
+import os
+import sys
+import time
+
+STATE_DIR = os.environ.get("CLAUDE_FREE_DIR") or os.path.expanduser("~/.codex-free/tq")
+LOG = os.path.join(STATE_DIR, "usage.log")
+TASK_GAP = 45           # seconds with no request = a new task starts
+G = "\033[1;32m"; DIM = "\033[2;32m"; R = "\033[0m"; Y = "\033[1;33m"; RED = "\033[1;31m"; W = "\033[1;37m"
+
+# friendly label per provider
+NICE = {"munito": "Munito", "gemini": "Google Gemini", "zai": "Z.ai GLM", "openrouter": "OpenRouter/NVIDIA",
+        "cloudflare": "Cloudflare", "kilo": "Kilo", "nova": "Amazon Nova", "groq": "Groq", "anthropic": "offline/local", "": "offline/local"}
+
+
+def read(since=0.0):
+    """Return the list of successful answer records at/after `since` (epoch seconds)."""
+    rows = []
+    try:
+        with open(LOG) as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    d = json.loads(line)
+                except ValueError:
+                    continue
+                ts = _epoch(d.get("t"))
+                if ts < since:
+                    continue
+                d["_ts"] = ts
+                rows.append(d)
+    except OSError:
+        pass
+    return rows
+
+
+def _epoch(iso):
+    if not iso:
+        return 0.0
+    try:
+        return time.mktime(time.strptime(iso, "%Y-%m-%dT%H:%M:%S"))
+    except (ValueError, TypeError):
+        return 0.0
+
+
+def totals(rows):
+    sent = new = cached = written = 0
+    reqs = 0
+    by_model = {}
+    for d in rows:
+        if not d.get("ok"):
+            continue
+        i, c, o = int(d.get("in", 0) or 0), int(d.get("cached", 0) or 0), int(d.get("out", 0) or 0)
+        sent += i; cached += c; new += max(0, i - c); written += o; reqs += 1
+        g = d.get("group") or d.get("model") or "?"
+        m = by_model.setdefault(g, {"req": 0, "sent": 0, "out": 0, "prov": d.get("provider", "")})
+        m["req"] += 1; m["sent"] += i; m["out"] += o
+    return {"sent": sent, "new": new, "cached": cached, "written": written, "reqs": reqs, "by_model": by_model}
+
+
+def last_answer(rows):
+    for d in reversed(rows):
+        if d.get("ok"):
+            return d
+    return None
+
+
+def task_rows(rows):
+    """The most recent burst of requests (separated from older ones by a >TASK_GAP gap)."""
+    if not rows:
+        return []
+    out = [rows[-1]]
+    for d in reversed(rows[:-1]):
+        if out[-1]["_ts"] - d["_ts"] > TASK_GAP:
+            break
+        out.append(d)
+    return list(reversed(out))
+
+
+def fmt(n):
+    n = int(n)
+    return f"{n/1_000_000:.1f}M" if n >= 1_000_000 else f"{n/1000:.1f}k" if n >= 1000 else str(n)
+
+
+def oneline(since):
+    rows = read(since)
+    la = last_answer(rows)
+    if not la:
+        return f"{DIM}codex · waiting for first reply{R}"
+    t = totals(task_rows(rows))
+    prov = NICE.get(la.get("provider", ""), la.get("provider") or "local")
+    model = la.get("group") or la.get("model") or "?"
+    return (f"{G}☠ {model}{R} {DIM}({prov}){R}  "
+            f"{W}task:{R} {G}{fmt(t['sent'])}{R} sent · {fmt(t['new'])} new · {fmt(t['written'])} out · {t['reqs']} req")
+
+
+def summary(since, title="SESSION"):
+    rows = read(since)
+    t = totals(rows)
+    if not t["reqs"]:
+        return f"{DIM}🧾 {title}: no free-model requests recorded.{R}"
+    pct = round(100 * t["cached"] / t["sent"]) if t["sent"] else 0
+    lines = [f"{G}🧾 {title}:{R} {W}{fmt(t['sent'])}{R} tokens sent "
+             f"({fmt(t['new'])} new · {pct}% from cache) · {W}{fmt(t['written'])}{R} written · {t['reqs']} requests"]
+    order = sorted(t["by_model"].items(), key=lambda kv: -kv[1]["sent"])
+    for g, m in order:
+        prov = NICE.get(m["prov"], m["prov"] or "local")
+        lines.append(f"   {G}•{R} {g:<18} {DIM}{prov:<16}{R} {fmt(m['sent']):>7} sent · {fmt(m['out']):>6} out · {m['req']} req")
+    return "\n".join(lines)
+
+
+def live(since):
+    try:
+        while True:
+            rows = read(since)
+            la = last_answer(rows)
+            sys.stdout.write("\033[2J\033[H")
+            print(f"{G}╔═ TOKEN QUEST: CODEX EDITION ═ live fuel monitor ═╗{R}")
+            print(f"{DIM}  reads {LOG} · Ctrl-C to close{R}\n")
+            if not la:
+                print(f"{Y}  waiting for the agent's first reply…{R}")
+            else:
+                prov = NICE.get(la.get("provider", ""), la.get("provider") or "local")
+                model = la.get("group") or la.get("model") or "?"
+                ago = int(time.time() - la["_ts"])
+                print(f"  {W}LAST ANSWER{R}  {G}● {model}{R}  {DIM}{prov} · {ago}s ago{R}\n")
+                print(f"  {W}THIS TASK{R}")
+                print("   " + summary_inline(task_rows(rows)))
+                print(f"\n  {W}THIS SESSION{R}")
+                print(summary(since).split("\n", 1)[-1] if read(since) else "")
+            sys.stdout.flush()
+            time.sleep(1.0)
+    except KeyboardInterrupt:
+        print(R)
+
+
+def summary_inline(rows):
+    t = totals(rows)
+    pct = round(100 * t["cached"] / t["sent"]) if t["sent"] else 0
+    return (f"{G}{fmt(t['sent'])}{R} sent · {fmt(t['new'])} new · {pct}% cache · "
+            f"{G}{fmt(t['written'])}{R} out · {t['reqs']} req")
+
+
+def main():
+    args = sys.argv[1:]
+    since = 0.0
+    if "--since" in args:
+        try:
+            since = float(args[args.index("--since") + 1])
+        except (ValueError, IndexError):
+            since = 0.0
+    if "--oneline" in args:
+        print(oneline(since))
+    elif "--summary" in args:
+        print(summary(since))
+    else:
+        live(since)
+
+
+if __name__ == "__main__":
+    main()

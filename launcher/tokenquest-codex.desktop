@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Token Quest: Codex Edition
+GenericName=AI penetration-testing assistant
+Comment=Free AI ethical-hacking agent (OpenAI Codex) - authorized targets only
+Exec=__HOME__/.local/bin/tokenquest-codex
+Icon=__HOME__/.local/share/icons/tokenquest-codex.svg
+Terminal=false
+Categories=Development;Security;
+Keywords=codex;openai;pentest;hacking;security;ctf;nmap;tokenquest;
+StartupNotify=true

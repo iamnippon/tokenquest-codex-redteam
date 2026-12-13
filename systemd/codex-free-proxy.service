@@ -1,0 +1,11 @@
+[Unit]
+Description=Token Quest: Codex Edition translator (LiteLLM, localhost:4001, own keys)
+After=network-online.target
+
+[Service]
+ExecStart=%h/.local/share/codex-free-proxy/run.sh
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

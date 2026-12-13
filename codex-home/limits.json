@@ -1,0 +1,62 @@
+{
+  "_note": "Approximate FREE daily request limits. Providers change these; edit the numbers if you learn better ones. 0 = unknown.",
+  "openrouter": {
+    "daily_requests": 50,
+    "resets": "midnight UTC (6 am Bangladesh)",
+    "check_url": "https://openrouter.ai/activity"
+  },
+  "gemini": {
+    "per_model": {
+      "gemini-flash-latest": 0,
+      "gemini-flash-lite-latest": 1000,
+      "gemma-4-31b-it": 0
+    },
+    "resets": "midnight Pacific (about 2 pm Bangladesh)",
+    "check_url": "https://aistudio.google.com  (Dashboard -> Usage)",
+    "_note": "gemini-flash-latest showed 'limit=0' (no free quota) on this key on 2 Dec 2026"
+  },
+  "groq": {
+    "daily_requests": 1000,
+    "resets": "rolling 24 hours",
+    "check_url": "https://console.groq.com/settings/limits"
+  },
+  "zai": {
+    "daily_requests": 0,
+    "resets": "unknown (Z.ai doesn't publish a daily number for the free Flash models)",
+    "check_url": "https://z.ai/manage-apikey/apikey-list",
+    "_note": "glm-4.7-flash and glm-4.5-flash are free. Limit is on how many requests at once, so it is sometimes briefly busy."
+  },
+  "munito": {
+    "daily_tokens_per_model": 2000000,
+    "resets": "midnight UTC (6 am Bangladesh)",
+    "check_url": "https://munito.ai (dashboard)",
+    "_note": "Free: 2M tokens/day each for deepseek-v4.1-flash, deepseek-v4-flash, glm-5.3-flash; 4M for other models (e.g. qwen3.8-27b). Says it keeps no prompts and doesn't train on them."
+  },
+  "cloudflare": {
+    "daily_neurons": 10000,
+    "resets": "midnight UTC (6 am Bangladesh)",
+    "check_url": "https://dash.cloudflare.com -> AI -> Workers AI",
+    "_note": "10,000 neurons/day for the whole account: roughly 20-25 full-size Claude Code requests on gpt-oss-120b."
+  },
+  "kilo": {
+    "hourly_requests": 200,
+    "resets": "rolling hour",
+    "check_url": "https://app.kilo.ai",
+    "_note": "Kilo Gateway ':free' models: 200 requests/hour per internet address (IP), with or without a key. No daily cap published. Free models may log prompts and use them for training."
+  },
+  "nova": {
+    "per_model_daily_requests": {
+      "nova-2-lite-v1": 500,
+      "nova-pro-v1": 250,
+      "nova-lite-v1": 250,
+      "nova-micro-v1": 250
+    },
+    "per_model_per_minute": {
+      "nova-2-lite-v1": 20,
+      "nova-pro-v1": 5
+    },
+    "resets": "not published (counted over the last 24 hours)",
+    "check_url": "https://nova.amazon.com/dev",
+    "_note": "Free quota tier shown on the API keys page (11 Dec 2026). Nova 2 Pro is listed there but this key gets 'model not found'. Nova 2 Lite named a red test picture 'black', so images go to Nova Pro."
+  }
+}

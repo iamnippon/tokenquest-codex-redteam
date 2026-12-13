@@ -1,0 +1,7 @@
+#!/bin/bash
+# Token Quest: Codex Edition launcher. Opens the hacker-terminal game launcher (GTK 4);
+# if that can't start (e.g. a GTK problem), falls back to the classic zenity menu.
+export PATH="$HOME/.local/bin:$HOME/.npm-global/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+mkdir -p "$HOME/.config/tokenquest-codex"
+"$HOME/.local/bin/tokenquest-codex-game" "$@" 2>>"$HOME/.config/tokenquest-codex/game-errors.log" \
+  || exec "$HOME/.local/bin/tokenquest-codex-classic" "$@"

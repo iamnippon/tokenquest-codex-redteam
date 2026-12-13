@@ -1,0 +1,124 @@
+#!/bin/bash
+# Token Quest: Codex Edition — run OpenAI's Codex CLI on your free models.
+# Same automatic model switching as Claude Free (Token Quest), but its OWN translator (port 4001)
+# and its OWN keys in ~/.codex-free/tq (add them with: codex-free-keys). Token Quest's keys are not used.
+# Your normal `codex` (ChatGPT login in ~/.codex) stays separate too: this uses ~/.codex-free.
+#
+#   codex-free                  free cloud models, picks the model for each request (default)
+#   codex-free fast             quick small jobs
+#   codex-free offline          no internet (Ollama, small model)
+#   codex-free offline-big      no internet, stronger but slower (needs ~16 GB free RAM)
+#   codex-free -m MODEL ...     one model by name (list: codex-free models)
+#   codex-free models           list model names
+#   codex-free check            ask each mode a tiny question to see what's working
+#   codex-free keys             add or change the Codex Edition's own keys
+#   codex-free usage            free usage left today on the Codex Edition's keys
+#   codex-free status           live view: which AI answered + tokens used
+#   codex-free stop             stop the Codex translator (it starts again with codex-free)
+# Anything else is passed to codex, e.g.  codex-free exec "fix the tests"   or   codex-free resume
+export PATH="$HOME/.local/bin:$HOME/.npm-global/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+export CODEX_HOME="$HOME/.codex-free"
+TQ="$HOME/.codex-free/tq"
+PROXY_URL="http://127.0.0.1:4001"
+PROXY_CONFIG="$HOME/.local/share/claude-free-proxy/config.yaml"
+KEY_FILE="$TQ/proxy-key"
+
+up() { curl -s -m 3 -o /dev/null "$PROXY_URL/health/liveliness"; }
+key_count() { local n=0 p; for p in munito gemini zai openrouter cloudflare groq kilo nova; do [[ -s "$TQ/$p-key" ]] && n=$((n+1)); done; echo "$n"; }
+need_translator() {
+  [[ -s "$KEY_FILE" ]] || { echo "The Codex Edition isn't set up (missing $KEY_FILE)." >&2; exit 1; }
+  if [[ "$(key_count)" == 0 && "${1:-}" != quiet ]]; then
+    echo "No Codex Edition keys yet: only Kilo's keyless free models (and offline) will work." >&2
+    echo "Add your keys with:  codex-free keys" >&2
+  fi
+  up && return 0
+  echo "Starting the Codex translator..." >&2
+  systemctl --user start codex-free-proxy
+  local _; for _ in $(seq 1 45); do up && return 0; sleep 2; done
+  echo "The Codex translator didn't start. Check: journalctl --user -u codex-free-proxy -n 50" >&2; exit 1
+}
+need_codex() {
+  command -v codex >/dev/null && return 0
+  echo "Codex isn't installed. Install it with:  npm install -g @openai/codex" >&2; exit 1
+}
+offline_ready() {  # model
+  if ! command -v ollama >/dev/null || ! ollama list 2>/dev/null | awk '{print $1}' | grep -qx "$1"; then
+    echo "Offline mode isn't set up yet. Run: claude-free-setup install ${2:-offline}" >&2; exit 1
+  fi
+  # Free the CPU/RAM: unload any OTHER offline model so only this one runs (CPU can't share).
+  ollama ps 2>/dev/null | awk 'NR>1{print $1}' | grep -vx "$1" | while read -r m; do
+    [ -n "$m" ] && ollama stop "$m" 2>/dev/null
+  done
+}
+
+case "${1:-}" in
+  models)
+    echo "Modes:  (default) auto · fast · offline · offline-big"
+    echo "Models for  codex-free -m NAME :"
+    grep -E '^  - model_name:' "$PROXY_CONFIG" | awk '{print "  " $3}'
+    exit 0 ;;
+  check)
+    need_translator
+    python3 -I - "$PROXY_URL" "$(cat "$KEY_FILE")" auto auto-fast nova-lite glm-flash gemini-lite munito-deepseek <<'PY'
+import json, sys, time, urllib.request, urllib.error
+url, key, models = sys.argv[1], sys.argv[2], sys.argv[3:]
+print(f"Codex Edition model check  -  {time.strftime('%d %b %Y, %H:%M')}\n")
+print(f"{'MODEL':<17}{'RESULT':<9}{'TIME':>7}")
+print("-" * 34)
+for m in models:
+    body = json.dumps({"model": m, "input": "Reply with exactly: ok", "stream": False}).encode()
+    req = urllib.request.Request(url + "/v1/responses", body,
+                                 {"content-type": "application/json", "authorization": "Bearer " + key})
+    t = time.time()
+    try:
+        json.load(urllib.request.urlopen(req, timeout=90)); r = "OK"
+    except urllib.error.HTTPError as e: r = f"HTTP {e.code}"
+    except Exception as e: r = type(e).__name__
+    print(f"{m:<17}{r:<9}{time.time()-t:>6.1f}s")
+print("\nA busy or used-up model is replaced automatically by another free one.")
+PY
+    exit 0 ;;
+  keys)  exec "$HOME/.local/bin/codex-free-keys" ;;
+  usage) CLAUDE_FREE_DIR="$TQ" exec "$HOME/.local/bin/claude-free-usage" "${@:2}" ;;
+  status) CLAUDE_FREE_DIR="$TQ" exec "$HOME/.local/bin/codex-free-status" "${@:2}" ;;
+  stop)  systemctl --user stop codex-free-proxy; echo "Codex translator stopped."; exit 0 ;;
+  fast)        shift; set -- --profile fast "$@" ;;
+  offline)     shift; offline_ready qwen3.5:2b offline; set -- --profile offline "$@" ;;
+  offline-big) shift; offline_ready gpt-oss:20b offline-big; set -- --profile offline-big "$@" ;;
+  -h|--help|help) awk 'NR==1{next} /^#/{sub(/^# ?/,""); print; next} {exit}' "$0"; exit 0 ;;
+esac
+
+need_codex
+need_translator
+
+# `codex exec` ignores --profile given before the word "exec": move it after.
+if [[ "${1:-}" == --profile && "${3:-}" == exec ]]; then set -- exec --profile "$2" "${@:4}"; fi
+
+# Live fuel readout (which AI answered + tokens). An always-on status bar needs tmux;
+# without it, we print a session summary when Codex exits. Skip both for one-shot subcommands.
+ONESHOT=0; case "${1:-}" in exec|login|logout|mcp|completion|apply) ONESHOT=1 ;; esac
+export CLAUDE_FREE_DIR="$TQ"
+START=$(date +%s)
+
+if [[ "$ONESHOT" == 0 ]] && command -v tmux >/dev/null && [[ -z "$TMUX" && -t 1 ]]; then
+  # Codex in a tmux session with a bottom status bar showing the live readout.
+  S="codexfree-$$"
+  tmux new-session -d -s "$S" -x "$(tput cols)" -y "$(tput lines)" \
+    "TOKENQUEST_KEY=$(cat "$KEY_FILE") CODEX_HOME=$CODEX_HOME codex $(printf '%q ' "$@")"
+  tmux set-option -t "$S" status-interval 2 >/dev/null
+  tmux set-option -t "$S" status-style "bg=#000000,fg=#00ff41" >/dev/null
+  tmux set-option -t "$S" status-left "" >/dev/null
+  tmux set-option -t "$S" status-right-length 200 >/dev/null
+  tmux set-option -t "$S" status-right "#(CLAUDE_FREE_DIR=$TQ codex-free-status --oneline --since $START)" >/dev/null
+  tmux attach -t "$S"
+  echo; "$HOME/.local/bin/codex-free-status" --summary --since "$START"
+  exit 0
+fi
+
+TOKENQUEST_KEY="$(cat "$KEY_FILE")" codex "$@"
+rc=$?
+if [[ "$ONESHOT" == 0 && -t 1 ]]; then
+  echo; "$HOME/.local/bin/codex-free-status" --summary --since "$START"
+  command -v tmux >/dev/null || echo "(tip: install tmux for an always-on status bar; or run 'codex-free status' live)"
+fi
+exit $rc

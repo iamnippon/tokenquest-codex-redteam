@@ -1,0 +1,125 @@
+# LiteLLM translator for claude-free. Listens on 127.0.0.1:4000 only.
+# use_chat_completions_api: Codex (Token Quest: Codex Edition) sends OpenAI "Responses" requests; this makes
+# the translator convert them to plain chat for every provider. Claude Code requests are not affected.
+# Model names below are what Claude Code asks for (/model <name>).
+model_list:
+  # ===== auto = the one choice you use. usage_logger.py looks at each request and picks
+  # ===== the best available model (image -> can-see model, background job -> fast model,
+  # ===== provider out of daily quota -> skipped until its reset). The lines below are only
+  # ===== a safety net if that picking ever fails.
+  - model_name: auto
+    litellm_params: {use_chat_completions_api: true, model: gemini/gemini-flash-lite-latest, api_key: os.environ/GEMINI_API_KEY}
+  - model_name: vision-gemini   # Gemini for image requests: falls back only to models that can see
+    litellm_params: {use_chat_completions_api: true, model: gemini/gemini-flash-lite-latest, api_key: os.environ/GEMINI_API_KEY}
+  - model_name: auto-fast
+    litellm_params: {use_chat_completions_api: true, model: groq/openai/gpt-oss-20b, api_key: os.environ/GROQ_API_KEY}
+  - model_name: auto-agent   # sub-agents: usage_logger.py picks a mid-tier model
+    litellm_params: {use_chat_completions_api: true, model: gemini/gemini-flash-lite-latest, api_key: os.environ/GEMINI_API_KEY}
+
+  # ===== Individual models (still usable by name; hidden under "Advanced" in the launcher)
+  # --- Gemini (Google AI Studio free tier) ---
+  - model_name: gemini-flash
+    litellm_params: {use_chat_completions_api: true, model: gemini/gemini-flash-latest, api_key: os.environ/GEMINI_API_KEY, timeout: 60, stream_timeout: 30, max_retries: 0}
+  - model_name: gemini-lite
+    litellm_params: {use_chat_completions_api: true, model: gemini/gemini-flash-lite-latest, api_key: os.environ/GEMINI_API_KEY}
+  - model_name: gemma
+    litellm_params: {use_chat_completions_api: true, model: gemini/gemma-4-31b-it, api_key: os.environ/GEMINI_API_KEY}
+  # --- OpenRouter (free models only) ---
+  - model_name: openrouter-free
+    litellm_params: {use_chat_completions_api: true, model: openrouter/openrouter/free, api_key: os.environ/OPENROUTER_API_KEY}
+  - model_name: nemotron-ultra
+    litellm_params: {use_chat_completions_api: true, model: openrouter/nvidia/nemotron-3-ultra-550b-a55b:free, api_key: os.environ/OPENROUTER_API_KEY}
+  - model_name: nemotron-fast
+    litellm_params: {use_chat_completions_api: true, model: openrouter/nvidia/nemotron-3.5-lightning:free, api_key: os.environ/OPENROUTER_API_KEY}
+
+  # --- Groq (free tier; fast but small per-minute token limit) ---
+  - model_name: groq-oss-120b
+    litellm_params: {use_chat_completions_api: true, model: groq/openai/gpt-oss-120b, api_key: os.environ/GROQ_API_KEY}
+  - model_name: groq-oss-20b
+    litellm_params: {use_chat_completions_api: true, model: groq/openai/gpt-oss-20b, api_key: os.environ/GROQ_API_KEY}
+
+  # --- Z.ai (free GLM Flash models) ---
+  - model_name: glm-flash
+    litellm_params: {use_chat_completions_api: true, model: zai/glm-4.7-flash, api_key: os.environ/ZAI_API_KEY, timeout: 180}
+  - model_name: glm-flash-quick   # same model, hidden thinking off (used for background jobs)
+    litellm_params: {use_chat_completions_api: true, model: zai/glm-4.7-flash, api_key: os.environ/ZAI_API_KEY, timeout: 120, extra_body: {thinking: {type: disabled}}}
+  - model_name: glm-flash-old
+    litellm_params: {use_chat_completions_api: true, model: zai/glm-4.5-flash, api_key: os.environ/ZAI_API_KEY, timeout: 180}
+
+  # --- Cloudflare Workers AI (free 10,000 "neurons"/day, resets midnight UTC) ---
+  - model_name: cf-oss-120b
+    litellm_params: {use_chat_completions_api: true, model: "hosted_vllm/@cf/openai/gpt-oss-120b", api_base: os.environ/CF_AI_BASE, api_key: os.environ/CLOUDFLARE_API_KEY, timeout: 180}
+  - model_name: cf-glm-flash
+    litellm_params: {use_chat_completions_api: true, model: "hosted_vllm/@cf/zai-org/glm-4.7-flash", api_base: os.environ/CF_AI_BASE, api_key: os.environ/CLOUDFLARE_API_KEY, timeout: 180}
+
+  # --- Munito AI (free ~2M tokens/day per model, resets midnight UTC) ---
+  - model_name: munito-deepseek
+    litellm_params: {use_chat_completions_api: true, model: "hosted_vllm/deepseek-ai/deepseek-v4.1-flash-1017", api_base: "https://api.munito.ai/inference/v1", api_key: os.environ/MUNITO_API_KEY, timeout: 180, stream_timeout: 45}
+  - model_name: munito-deepseek-v4
+    litellm_params: {use_chat_completions_api: true, model: "hosted_vllm/deepseek-ai/deepseek-v4-flash", api_base: "https://api.munito.ai/inference/v1", api_key: os.environ/MUNITO_API_KEY, timeout: 180}
+  - model_name: munito-glm
+    litellm_params: {use_chat_completions_api: true, model: "hosted_vllm/zai-org/glm-5.3-flash", api_base: "https://api.munito.ai/inference/v1", api_key: os.environ/MUNITO_API_KEY, timeout: 180}
+
+  - model_name: munito-qwen      # can read images; small per-minute limit
+    litellm_params: {use_chat_completions_api: true, model: "hosted_vllm/qwen/qwen3.8-27b", api_base: "https://api.munito.ai/inference/v1", api_key: os.environ/MUNITO_API_KEY, timeout: 180}
+
+  # --- Kilo Gateway (free ":free" models; 200 requests/hour per internet address, key optional) ---
+  - model_name: kilo-nemotron   # same model as nemotron-ultra, but its own free limit
+    litellm_params: {use_chat_completions_api: true, model: "hosted_vllm/nvidia/nemotron-3-ultra-550b-a55b:free", api_base: "https://ai-gateway.kilo.ai/api/v1", api_key: os.environ/KILO_API_KEY, timeout: 180}
+  - model_name: kilo-muse       # Meta Muse Ember 1.1: fast, reads images, 1M context
+    litellm_params: {use_chat_completions_api: true, model: "hosted_vllm/meta/muse-ember-1.1:free", api_base: "https://ai-gateway.kilo.ai/api/v1", api_key: os.environ/KILO_API_KEY, timeout: 180}
+  - model_name: kilo-auto       # Kilo picks any free model
+    litellm_params: {use_chat_completions_api: true, model: "hosted_vllm/kilo-auto/free", api_base: "https://ai-gateway.kilo.ai/api/v1", api_key: os.environ/KILO_API_KEY, timeout: 180}
+
+  # --- Amazon Nova (free key from nova.amazon.com/dev; limits per model, see AGENTS.md) ---
+  - model_name: nova-lite       # Nova 2 Lite: fast, good tool calls, 1M context. 500 requests/day, 20/minute
+    litellm_params: {use_chat_completions_api: true, model: "hosted_vllm/nova-2-lite-v1", api_base: "https://api.nova.amazon.com/v1", api_key: os.environ/NOVA_API_KEY, timeout: 180}
+  - model_name: nova-pro        # Nova Pro: reads images. 250 requests/day, 5/minute
+    litellm_params: {use_chat_completions_api: true, model: "hosted_vllm/nova-pro-v1", api_base: "https://api.nova.amazon.com/v1", api_key: os.environ/NOVA_API_KEY, timeout: 180}
+
+  # --- Offline (Ollama on this laptop). Thinking is switched off by usage_logger.py for speed ---
+  - model_name: local-qwen
+    litellm_params: {use_chat_completions_api: true, model: anthropic/qwen3.5:2b, api_base: "http://localhost:11434", api_key: ollama, timeout: 1800}
+  - model_name: local-gpt-oss
+    litellm_params: {use_chat_completions_api: true, model: anthropic/gpt-oss:20b, api_base: "http://localhost:11434", api_key: ollama, timeout: 1800}
+  # (The abliterated Qwen 4B is not exposed through Token Quest. It is the standalone
+  #  "Qwen 3.5 Abliterated 4B" chat app only: ~/.local/bin/ollama-qwen4b.)
+
+litellm_settings:
+  callbacks: usage_logger.usage_logger_instance   # writes ~/.claude-free/usage.log
+  drop_params: true          # ignore Claude-only options other providers don't support
+  telemetry: false
+  num_retries: 0             # a busy model is not retried: go straight to the next one (fallbacks)
+  request_timeout: 1800          # offline CPU reads can exceed 5 min; cloud models still bounded by their own per-model timeouts
+
+router_settings:
+  allowed_fails: 1
+  cooldown_time: 60          # skip a provider for 60s after it fails/overloads
+  fallbacks:   # only models that handle full-size Claude Code requests
+    - {auto: [munito-deepseek, glm-flash, munito-glm, nova-lite, nemotron-ultra, kilo-nemotron, cf-oss-120b]}
+    - {vision-gemini: [munito-qwen, nova-pro, kilo-muse, gemma, openrouter-free]}
+    - {auto-fast: [glm-flash-quick, gemini-lite, nova-lite, nemotron-fast]}
+    - {auto-agent: [munito-glm, glm-flash, nova-lite, nemotron-ultra, kilo-muse, cf-oss-120b]}
+    - {nova-lite: [gemini-lite, glm-flash, kilo-nemotron]}
+    - {nova-pro: [vision-gemini, kilo-muse, gemma]}
+    # --- individual models ---
+    - {munito-deepseek: [munito-glm, gemini-lite, glm-flash, cf-oss-120b]}
+    - {munito-glm: [munito-deepseek, gemini-lite, glm-flash, cf-oss-120b]}
+    - {munito-deepseek-v4: [munito-deepseek, gemini-lite, glm-flash]}
+    - {munito-qwen: [vision-gemini, gemma, openrouter-free]}
+    - {cf-oss-120b: [gemini-lite, munito-deepseek, openrouter-free]}
+    - {cf-glm-flash: [gemini-lite, munito-glm, openrouter-free]}
+    - {glm-flash: [munito-glm, gemini-lite, nemotron-ultra, cf-oss-120b]}
+    - {glm-flash-quick: [groq-oss-20b, gemini-lite, nemotron-fast]}
+    - {glm-flash-old: [glm-flash, gemini-lite, openrouter-free]}
+    - {gemini-lite: [munito-deepseek, glm-flash, nemotron-ultra, cf-oss-120b, openrouter-free]}
+    - {nemotron-ultra: [kilo-nemotron, glm-flash, gemini-lite, openrouter-free, nemotron-fast]}
+    - {openrouter-free: [gemini-lite, nemotron-fast]}
+    - {nemotron-fast: [gemini-lite, openrouter-free]}
+    - {gemini-flash: [gemini-lite, nemotron-ultra, openrouter-free]}
+    - {gemma: [munito-qwen, vision-gemini, openrouter-free]}
+    - {groq-oss-120b: [gemini-lite, nemotron-ultra, openrouter-free]}
+    - {groq-oss-20b: [glm-flash-quick, gemini-lite, nemotron-fast]}
+    - {kilo-nemotron: [nemotron-ultra, gemini-lite, kilo-auto]}
+    - {kilo-muse: [gemini-lite, kilo-nemotron, kilo-auto]}
+    - {kilo-auto: [gemini-lite, openrouter-free]}

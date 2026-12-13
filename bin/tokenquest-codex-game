@@ -1,0 +1,1846 @@
+#!/usr/bin/env python3
+"""Token Quest: Codex Edition launcher - hacker-terminal edition (GTK 4).
+
+An AI penetration-testing / ethical-hacking agent (OpenAI Codex CLI) fuelled by free AI providers,
+with its own translator (127.0.0.1:4001) and its own keys (~/.codex-free/tq).
+Built from the Token Quest game launcher (~/.local/bin/claude-launcher-game).
+
+Keys:  arrows = move   Enter = start (then choose the engagement folder)   1-9, 0 = jump to a mode
+       H = playbooks   A = about   R = refresh energy   F = change folder   Esc = back / quit
+"""
+import json
+import os
+import shlex
+import shutil
+import re
+import subprocess
+import threading
+import time
+import sys
+import urllib.error
+import urllib.request
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Gdk", "4.0")
+from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
+
+HOME = os.path.expanduser("~")
+CONF_DIR = os.path.join(HOME, ".config", "tokenquest-codex")
+LAST_DIR_FILE = os.path.join(CONF_DIR, "last-folder")
+PROXY = "http://127.0.0.1:4001"                      # the Codex Edition's own translator
+PROXY_CONFIG = os.path.join(HOME, ".local/share/claude-free-proxy/config.yaml")   # model list shared with Token Quest
+USAGE_CMD = os.path.join(HOME, ".local/bin/claude-free-usage")
+SETUP_CMD = os.path.join(HOME, ".local/bin/claude-free-setup")
+CODEX_FREE = os.path.join(HOME, ".local/bin/codex-free")
+KEY_DIR = os.path.join(HOME, ".codex-free", "tq")   # Codex Edition keys + records (never ~/.claude-free)
+os.environ["CLAUDE_FREE_DIR"] = KEY_DIR              # so the usage report reads the Codex Edition's keys
+SERVICE = "codex-free-proxy"
+PROVIDERS_FILE = os.path.join(HOME, ".config/claude-free/providers.json")
+GUIDE_FILE = os.path.join(CONF_DIR, "guide.json")
+VERSION_FILE = os.path.join(HOME, ".config/claude-free/version")
+HERE = os.path.dirname(os.path.realpath(__file__))
+APP_NAME = "Token Quest: Codex Edition"
+CREATOR, CREATOR_URL = "iamnippon", "https://github.com/iamnippon"
+PROJECT_URL = "https://github.com/iamnippon/tokenquest"
+IS_WSL = "microsoft" in open("/proc/version").read().lower() if os.path.exists("/proc/version") else False
+STAY_WITH_TERMINAL = IS_WSL or os.environ.get("CLAUDE_LAUNCHER_STAY") == "1"
+os.makedirs(CONF_DIR, exist_ok=True)
+
+# id, key, icon, title, subtitle, badge, colour class, needs folder
+FOLDER_MODES = {"free", "fast", "pro", "local", "big", "engage"}   # these work in an engagement folder
+MODES = [
+    ("free",   "1", "☠", "AGENT",       "Free AI pentest agent.\nPicks the best model.",       "FREE",    "green",  True),
+    ("fast",   "2", "⚡", "QUICK OPS",   "Fast model: decode, parse\nlogs, small scripts.",    "FREE",    "green",  True),
+    ("pro",    "3", "👑", "OPENAI PRO",  "Your ChatGPT account.\nStrongest models.",           "PRO",     "orange", True),
+    ("local",  "4", "📴", "AIR-GAPPED",  "Offline: nothing leaves\nthis machine.",             "OFFLINE", "cyan",   True),
+    ("big",    "5", "🐉", "AIR-GAPPED+", "Stronger offline model.\nNeeds ~16 GB free RAM.",    "OFFLINE", "cyan",   True),
+    ("engage", "6", "🎯", "ENGAGEMENT",  "New engagement: scope,\nrules, notes, report.",      "SCOPE",   "red",    True),
+    ("usage",  "7", "🔋", "ENERGY",      "Free usage left today\non the Codex keys.",          "STATS",   "purple", False),
+    ("check",  "8", "📡", "SCAN MODELS", "Which free models are\nonline right now.",           "STATS",   "purple", False),
+    ("keys",   "9", "🔑", "API KEYS",    "Codex Edition keys\n(a separate set).",              "KEYS",    "orange", False),
+    ("setup",  "0", "🧰", "TOOLKIT",     "Agent + pentest tools:\nwhat's installed.",          "TOOLS",   "grey",   False),
+    ("policy", "P", "🛂", "POLICY",      "One file controls every\nrequest. Edit & watch.",    "CTRL",    "red",    False),
+]
+# what each mode needs installed (parts from setup_status below)
+NEEDS = {"free": ["codex", "translator"], "fast": ["codex", "translator"], "pro": ["codex"],
+         "local": ["codex", "offline"], "big": ["codex", "offline-big"], "engage": ["codex", "translator"]}
+PART_ICON = {"codex": "⌨", "translator": "🛰", "offline": "📴", "offline-big": "🐉", "keys": "🔑", "tools": "🧰"}
+
+# pentest toolkit: command, apt package (None = not in apt), icon, what it does
+TOOLS = [
+    ("nmap", "nmap", "🛰", "Port & service scanner"),
+    ("masscan", "masscan", "🌊", "Very fast port scanner"),
+    ("whatweb", "whatweb", "🔎", "Identify web technologies"),
+    ("nikto", "nikto", "🕷", "Web server misconfig scanner"),
+    ("gobuster", "gobuster", "📂", "Directory & DNS brute force"),
+    ("ffuf", "ffuf", "💥", "Fast web fuzzer"),
+    ("sqlmap", "sqlmap", "💉", "SQL injection testing"),
+    ("hydra", "hydra", "🐍", "Login brute force (authorized only)"),
+    ("john", "john", "🔓", "Password hash cracking"),
+    ("hashcat", "hashcat", "⚙", "GPU hash cracking"),
+    ("whois", "whois", "📇", "Domain ownership lookup"),
+    ("dig", "dnsutils", "🧭", "DNS queries"),
+    ("tshark", "tshark", "🦈", "Packet capture & analysis"),
+    ("nc", "netcat-openbsd", "🔌", "Raw TCP/UDP connections"),
+    ("nuclei", None, "☢", "Template vuln scanner (github.com/projectdiscovery/nuclei)"),
+    ("subfinder", None, "🌐", "Subdomain discovery (github.com/projectdiscovery/subfinder)"),
+]
+SCOPE_TEMPLATE = """# Engagement: {name}
+Created {date} with Token Quest: Codex Edition.
+The agent reads this file first and stays inside it. Fill it in before any testing.
+
+## Authorization
+- Client / system owner:
+- Written permission (who signed, when, where the document is kept):
+- Testing window (dates, hours, timezone):
+
+## In scope
+- (domains, IP addresses, CIDR ranges, applications, repositories)
+
+## Out of scope
+- (anything not listed above is out of scope)
+
+## Rules of engagement
+- Allowed: (e.g. port scanning, web application testing, authenticated testing with the accounts below)
+- Not allowed: denial of service, social engineering, destructive actions, data access beyond proof of impact
+- Rate limits / quiet hours:
+- Emergency contact (if something breaks):
+
+## Test accounts
+- (names only: keep passwords in a password manager, not in this file)
+"""
+ENGAGE_PROMPT = ("New engagement. Read SCOPE.md first. If the authorization, in-scope targets or rules of engagement "
+                 "are missing, help me fill them in before anything else. Then propose a recon plan for the "
+                 "in-scope targets only, and wait for my go-ahead before running anything against them.")
+
+CSS = """
+window.game headerbar { background: #000; color: #00ff41; box-shadow: none; border: none;
+                        border-bottom: 1px solid rgba(0,255,65,0.25); }
+window.game headerbar button { color: #00ff41; }
+window.game { color: #b6ffc8;
+  background-image: repeating-linear-gradient(0deg, rgba(0,255,65,0.035) 0px, rgba(0,255,65,0.035) 1px, transparent 1px, transparent 3px),
+                    radial-gradient(ellipse at 50% 30%, #04230c 0%, #010a03 55%, #000000 100%); }
+.game-title { font-family: "JetBrains Mono", "Ubuntu Mono", Menlo, monospace; font-weight: 900; font-size: 34px; letter-spacing: 8px;
+         color: #00ff41; text-shadow: 0 0 6px #00ff41, 0 0 22px rgba(0,255,65,0.55); }
+.edition { font-family: "JetBrains Mono", "Ubuntu Mono", Menlo, monospace; font-weight: 900; font-size: 16px; letter-spacing: 6px;
+           color: #ff3355; text-shadow: 0 0 10px rgba(255,51,85,0.7); }
+.prompt-line { font-family: "JetBrains Mono", "Ubuntu Mono", Menlo, monospace; font-size: 13px; color: #00b82e; }
+.boot { font-family: "JetBrains Mono", "Ubuntu Mono", Menlo, monospace; font-size: 12px; color: #4fdc7a; }
+.cursor { color: #00ff41; animation: blink 1s ease-in-out infinite; }
+.subtitle { font-family: "JetBrains Mono", "Ubuntu Mono", Menlo, monospace; font-size: 13px; letter-spacing: 3px; color: #00b82e; }
+.hud { font-family: "JetBrains Mono", "Ubuntu Mono", Menlo, monospace; font-size: 14px; color: #9dffb5;
+       background: rgba(0,255,65,0.04); border: 1px solid rgba(0,255,65,0.3); border-radius: 3px; padding: 6px 12px; }
+.hud-key { color: #000; background: #00ff41; border-radius: 2px; padding: 0 6px; font-weight: 900; }
+.online { color: #00ff41; } .offline-dot { color: #ff3355; }
+
+button.tile { background: rgba(0,12,4,0.88); border: 1px solid rgba(0,255,65,0.22); border-radius: 4px;
+              padding: 14px 10px; min-width: 190px; min-height: 150px; box-shadow: none; transition: all 120ms ease; }
+button.tile:hover { background: rgba(0,38,13,0.95); }
+button.tile:focus-visible, button.tile:focus { outline: none; }
+button.tile.green:focus  { border-color: #00ff41; box-shadow: 0 0 22px rgba(0,255,65,0.55), inset 0 0 18px rgba(0,255,65,0.15); }
+button.tile.orange:focus { border-color: #ffb000; box-shadow: 0 0 22px rgba(255,176,0,0.55), inset 0 0 18px rgba(255,176,0,0.15); }
+button.tile.cyan:focus   { border-color: #00e5ff; box-shadow: 0 0 22px rgba(0,229,255,0.55), inset 0 0 18px rgba(0,229,255,0.15); }
+button.tile.purple:focus { border-color: #c77dff; box-shadow: 0 0 22px rgba(199,125,255,0.55), inset 0 0 18px rgba(199,125,255,0.15); }
+button.tile.red:focus    { border-color: #ff3355; box-shadow: 0 0 22px rgba(255,51,85,0.6), inset 0 0 18px rgba(255,51,85,0.15); }
+button.tile.grey:focus   { border-color: #8fa896; box-shadow: 0 0 18px rgba(143,168,150,0.45); }
+.tile-icon { font-size: 38px; }
+.tile-title { font-family: "JetBrains Mono", "Ubuntu Mono", Menlo, monospace; font-weight: 900; font-size: 18px; letter-spacing: 2px; color: #d8ffe2; }
+.tile-sub { font-family: "JetBrains Mono", "Ubuntu Mono", Menlo, monospace; font-size: 11px; color: #6fdc8c; }
+.tile-key { font-family: "JetBrains Mono", "Ubuntu Mono", Menlo, monospace; font-size: 11px; color: #2f9e4f; }
+.badge { font-family: "JetBrains Mono", "Ubuntu Mono", Menlo, monospace; font-size: 10px; font-weight: 900; letter-spacing: 2px;
+         border-radius: 2px; padding: 1px 8px; color: #000; }
+.badge.green { background: #00ff41; } .badge.orange { background: #ffb000; } .badge.cyan { background: #00e5ff; }
+.badge.purple { background: #c77dff; } .badge.grey { background: #8fa896; } .badge.red { background: #ff3355; color: #fff; }
+
+.panel { background: rgba(0,10,3,0.85); border: 1px solid rgba(0,255,65,0.25); border-radius: 4px; padding: 12px 16px; }
+.panel-title { font-family: "JetBrains Mono", "Ubuntu Mono", Menlo, monospace; font-weight: 900; letter-spacing: 4px; color: #00ff41; font-size: 14px; }
+.bar-name { font-family: "JetBrains Mono", "Ubuntu Mono", Menlo, monospace; font-size: 13px; color: #c8ffd5; }
+.bar-text { font-family: "JetBrains Mono", "Ubuntu Mono", Menlo, monospace; font-size: 12px; color: #4fdc7a; }
+progressbar trough { min-height: 10px; border-radius: 1px; background: rgba(0,255,65,0.07); border: 1px solid rgba(0,255,65,0.15); }
+progressbar progress { min-height: 10px; min-width: 10px; border-radius: 1px; border: none; }
+progressbar.full progress { background: linear-gradient(90deg, #008f25, #00ff41); box-shadow: 0 0 8px rgba(0,255,65,0.6); }
+progressbar.mid progress  { background: linear-gradient(90deg, #a87400, #ffb000); box-shadow: 0 0 8px rgba(255,176,0,0.6); }
+progressbar.low progress  { background: linear-gradient(90deg, #a0102a, #ff3355); box-shadow: 0 0 8px rgba(255,51,85,0.6); }
+
+.press { font-family: "JetBrains Mono", "Ubuntu Mono", Menlo, monospace; font-size: 13px; letter-spacing: 3px; color: #00ff41;
+         animation: blink 1.4s ease-in-out infinite; }
+@keyframes blink { 0% { opacity: 1; } 50% { opacity: 0.2; } 100% { opacity: 1; } }
+
+.screen-text { font-family: "JetBrains Mono", "Ubuntu Mono", Menlo, monospace; font-size: 14px; color: #b6ffc8; background: transparent; }
+textview.screen-text text { background: transparent; color: #b6ffc8; }
+button.game-btn { font-family: "JetBrains Mono", "Ubuntu Mono", Menlo, monospace; font-weight: 900; letter-spacing: 3px; font-size: 14px;
+                  border-radius: 3px; padding: 8px 22px; background: rgba(0,30,10,0.9); color: #d8ffe2;
+                  border: 1px solid rgba(0,255,65,0.45); }
+button.game-btn:focus { border-color: #00ff41; box-shadow: 0 0 14px rgba(0,255,65,0.6); }
+button.game-btn.go { background: #006b1f; border-color: #00ff41; color: #fff; }
+.warn { color: #ff3355; font-weight: 900; }
+.banner { font-family: "JetBrains Mono", "Ubuntu Mono", Menlo, monospace; font-weight: 900; font-size: 21px; letter-spacing: 4px;
+          border-radius: 3px; padding: 12px 18px; }
+.banner.good { color: #000; background: linear-gradient(90deg, #00b82e, #00ff41); box-shadow: 0 0 22px rgba(0,255,65,0.45); }
+.banner.bad  { color: #fff; background: linear-gradient(90deg, #8a0d24, #ff3355); box-shadow: 0 0 22px rgba(255,51,85,0.5); }
+.banner.wait { color: #000; background: linear-gradient(90deg, #b07800, #ffb000); }
+.banner-sub { font-family: "JetBrains Mono", "Ubuntu Mono", Menlo, monospace; font-size: 13px; color: #9dffb5; }
+.card { background: rgba(0,14,5,0.92); border: 1px solid rgba(0,255,65,0.22); border-radius: 4px; padding: 12px 14px; }
+.card.ready { border-color: rgba(0,255,65,0.6); }
+.card.busy  { border-color: rgba(255,176,0,0.65); }
+.card.out   { border-color: rgba(255,51,85,0.65); }
+.card-icon { font-size: 30px; }
+.card-name { font-family: "JetBrains Mono", "Ubuntu Mono", Menlo, monospace; font-weight: 900; font-size: 15px; letter-spacing: 2px; color: #d8ffe2; }
+.card-role { font-size: 12px; color: #6fdc8c; }
+.card-left { font-family: "JetBrains Mono", "Ubuntu Mono", Menlo, monospace; font-size: 13px; color: #c8ffd5; }
+.card-refill { font-family: "JetBrains Mono", "Ubuntu Mono", Menlo, monospace; font-size: 12px; color: #4fdc7a; }
+.state { font-family: "JetBrains Mono", "Ubuntu Mono", Menlo, monospace; font-size: 11px; font-weight: 900; letter-spacing: 2px;
+         border-radius: 2px; padding: 2px 8px; }
+.state.ready { background: #00ff41; color: #000; } .state.busy { background: #ffb000; color: #000; }
+.state.out { background: #ff3355; color: #fff; } .state.wait { background: #0d3a1a; color: #9dffb5; }
+.big-bar trough { min-height: 16px; border-radius: 1px; }
+button.card { box-shadow: none; }
+button.card:hover { background: rgba(0,38,13,0.95); }
+button.card:focus { border-color: #00ff41; box-shadow: 0 0 14px rgba(0,255,65,0.5); }
+.hud.warnhud { color: #ffb000; border-color: rgba(255,176,0,0.5); }
+.step { font-size: 15px; color: #c8ffd5; }
+.key-msg { font-family: "JetBrains Mono", "Ubuntu Mono", Menlo, monospace; font-size: 14px; }
+.key-msg.good { color: #00ff41; } .key-msg.bad { color: #ff3355; } .key-msg.wait { color: #ffb000; }
+entry, passwordentry { font-family: "JetBrains Mono", "Ubuntu Mono", Menlo, monospace; font-size: 15px; min-height: 40px;
+                       background: #000; color: #00ff41; border: 1px solid rgba(0,255,65,0.45); border-radius: 3px; }
+.big-bar progress { min-height: 16px; border-radius: 1px; }
+.lamp { font-size: 22px; }
+.lamp.ready { color: #00ff41; text-shadow: 0 0 10px #00ff41; } .lamp.busy { color: #ffb000; text-shadow: 0 0 10px #ffb000; }
+.lamp.out { color: #ff3355; text-shadow: 0 0 10px #ff3355; } .lamp.wait { color: #0f4d22; }
+button.menu-btn { font-family: "JetBrains Mono", "Ubuntu Mono", Menlo, monospace; font-weight: 900; letter-spacing: 1px; font-size: 13px;
+                  border-radius: 3px; padding: 4px 14px; background: rgba(0,30,10,0.9); color: #d8ffe2;
+                  border: 1px solid rgba(0,255,65,0.45); }
+button.menu-btn.guide { background: #006b1f; border-color: #00ff41; box-shadow: 0 0 14px rgba(0,255,65,0.35); }
+button.menu-btn:focus { border-color: #00ff41; box-shadow: 0 0 14px rgba(0,255,65,0.6); }
+.prompt { font-family: "JetBrains Mono", "Ubuntu Mono", Menlo, monospace; font-size: 13px; color: #c8ffd5; background: rgba(0,255,65,0.05);
+          border-left: 3px solid #00ff41; border-radius: 2px; padding: 8px 10px; }
+.intro { font-size: 15px; color: #c8ffd5; }
+.tip { font-size: 14px; color: #9dffb5; }
+.about-big { font-size: 16px; color: #c8ffd5; }
+.bar-name.nokey { color: #2f6b40; }
+progressbar.none progress { background: transparent; box-shadow: none; min-width: 0; }
+"""
+
+
+# what each provider is for (shown on the ENERGY cards)
+PROVIDERS = {
+    "Munito":            ("🧠", "Main brain · writes your code", "utc"),
+    "Google Gemini":     ("👁", "Sees images · first backup", "pacific"),
+    "Z.ai GLM":          ("⚡", "Fast backup", None),
+    "OpenRouter/NVIDIA": ("🐉", "Big-model backup", "utc"),
+    "Cloudflare":        ("☁", "Emergency backup", "utc"),
+    "Kilo Gateway":      ("🪁", "Free backup · 200 requests/hour", "hourly"),
+    "Amazon Nova":       ("📦", "Backup · Nova 2 Lite 500/day", "rolling"),
+    "Groq":              ("🏃", "Small background jobs", "rolling"),
+}
+MODEL_INFO = {   # name shown on SCAN cards, provider, job
+    "munito-deepseek": ("DeepSeek V4.1", "Munito", "main coder"), "munito-glm": ("GLM 5.3", "Munito", "coder"),
+    "munito-deepseek-v4": ("DeepSeek V4", "Munito", "coder"), "munito-qwen": ("Qwen 3.8", "Munito", "sees images"),
+    "gemini-lite": ("Gemini Flash-Lite", "Google", "coder · sees images"), "gemini-flash": ("Gemini Flash", "Google", "tiny limit"),
+    "gemma": ("Gemma 4", "Google", "sees images"), "glm-flash": ("GLM 4.7 Flash", "Z.ai", "fast coder"),
+    "nemotron-ultra": ("Nemotron 550B", "NVIDIA", "big brain"), "nemotron-fast": ("Nemotron Fast", "NVIDIA", "quick"),
+    "openrouter-free": ("OpenRouter mix", "OpenRouter", "any free model"), "cf-oss-120b": ("gpt-oss 120B", "Cloudflare", "backup"),
+    "cf-glm-flash": ("GLM 4.7", "Cloudflare", "slow backup"), "groq-oss-20b": ("gpt-oss 20B", "Groq", "background jobs"),
+    "groq-oss-120b": ("gpt-oss 120B", "Groq", "small jobs"),
+    "kilo-nemotron": ("Nemotron 550B", "Kilo", "big brain"), "kilo-muse": ("Muse Ember 1.1", "Kilo", "fast · sees images"),
+    "kilo-auto": ("Kilo free mix", "Kilo", "any free model"),
+    "nova-lite": ("Nova 2 Lite", "Amazon", "fast coder"), "nova-pro": ("Nova Pro", "Amazon", "sees images"),
+}
+
+
+def used_up(model):
+    """True if the translator has noted a daily-limit hit for this model (or its whole provider)."""
+    try:
+        d = json.load(open(os.path.join(KEY_DIR, "used-up.json")))
+    except Exception:
+        return False
+    prov = {"munito": "munito", "cf": "cloudflare", "kilo": "kilo", "nova": "nova"}.get(model.split("-")[0], "")
+    keys = {model, model.replace("-quick", ""), prov,
+            "openrouter" if model.startswith(("nemotron", "openrouter")) else ""}
+    return any(k and d.get(k, 0) > time.time() for k in keys)
+
+
+def refill_text(kind):
+    import datetime as dt
+    from zoneinfo import ZoneInfo
+    now = dt.datetime.now(dt.timezone.utc)
+    if kind == "utc":
+        nxt = (now + dt.timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    elif kind == "pacific":
+        pt = now.astimezone(ZoneInfo("America/Los_Angeles"))
+        nxt = (pt + dt.timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    elif kind == "rolling":
+        return "↻ refills bit by bit (24 h)"
+    elif kind == "hourly":
+        return "↻ refills bit by bit (1 h)"
+    else:
+        return "↻ no daily number published"
+    mins = int((nxt - now).total_seconds() // 60)
+    local = nxt.astimezone().strftime("%-I %p").lower()
+    return f"↻ refills in {mins // 60}h {mins % 60:02d}m  ({local})"
+
+
+def last_folder():
+    try:
+        d = open(LAST_DIR_FILE).read().strip()
+        if os.path.isdir(d):
+            return d
+    except OSError:
+        pass
+    p = os.path.join(HOME, "Projects")
+    return p if os.path.isdir(p) else HOME
+
+
+def proxy_up():
+    try:
+        urllib.request.urlopen(PROXY + "/health/liveliness", timeout=2)
+        return True
+    except Exception:
+        return False
+
+
+def free_ram_gb():
+    if sys.platform == "darwin":   # macOS: free + inactive + purgeable pages from vm_stat
+        try:
+            out = subprocess.run(["vm_stat"], capture_output=True, text=True, timeout=5).stdout
+            page = int(re.search(r"page size of (\d+)", out).group(1))
+            pages = sum(int(re.search(rf"{k}:\s+(\d+)", out).group(1))
+                        for k in ("Pages free", "Pages inactive", "Pages purgeable") if re.search(rf"{k}:\s+(\d+)", out))
+            return pages * page // 1024 ** 3
+        except Exception:
+            return 0
+    try:
+        for line in open("/proc/meminfo"):
+            if line.startswith("MemAvailable:"):
+                return int(line.split()[1]) // (1024 * 1024)
+    except OSError:
+        pass
+    return 0
+
+
+def parse_energy(text):
+    """Turn the simple usage report into bars: (name, fraction 0..1, status word, detail)."""
+    bars = []
+    for line in text.splitlines():
+        m = re.match(r"^  (\S.{0,19}?)\s{2,}(YES|NO|BUSY|SMALL|NOKEY)\s+(.*)$", line)
+        if not m:
+            continue
+        name, status, detail = m.group(1).strip(), m.group(2), m.group(3).strip()
+        frac = {"YES": 1.0, "NO": 0.0, "BUSY": 0.5, "SMALL": 0.35, "NOKEY": 0.0}[status]
+        if status == "NOKEY":            # no key = no free usage from this provider: an empty bar
+            bars.append((name, 0.0, status, "No key added yet: add one in API KEYS (9)"))
+            continue
+        n = re.search(r"([\d.]+)M of ([\d.]+)M", detail)
+        k = re.search(r"(\d+) of (\d+) (?:requests )?left", detail)
+        if n and float(n.group(2)):
+            frac = float(n.group(1)) / float(n.group(2))
+        elif k and int(k.group(2)):
+            frac = int(k.group(1)) / int(k.group(2))
+        detail = re.sub(r"\s*\(.*?\)\s*$", "", detail) if len(detail) > 60 and not n else detail
+        bars.append((name, max(0.0, min(frac, 1.0)), status, detail))
+    return bars
+
+
+def window_size():
+    """How big the agent's terminal opens: "max" (default) or "standard" (140 x 42, resizable).
+    Change it with CLAUDE_LAUNCHER_WINDOW=standard, or the word standard in ~/.config/claude-launcher/window."""
+    v = os.environ.get("CLAUDE_LAUNCHER_WINDOW", "")
+    if not v:
+        try:
+            v = open(os.path.join(CONF_DIR, "window")).read()
+        except OSError:
+            v = ""
+    return "standard" if v.strip().lower().startswith("standard") else "max"
+
+
+TERM_PROFILE = "Codex Hacker"
+
+
+def ensure_terminal_profile():
+    """Create the green-on-black 'Codex Hacker' gnome-terminal profile once (only this app's windows use it)."""
+    if not shutil.which("dconf"):
+        return False
+    base = "/org/gnome/terminal/legacy/profiles:/"
+    pid = "c0dec0de-7e57-4bad-a11e-70ce9ac0dec5"
+    try:
+        have = subprocess.run(["dconf", "read", f"{base}list"], capture_output=True, text=True, timeout=5).stdout.strip()
+        if pid not in have:
+            ids = re.findall(r"'([^']+)'", have)
+            if not ids:   # no list yet: keep the default profile in it
+                d = subprocess.run(["dconf", "read", f"{base}default"], capture_output=True, text=True, timeout=5).stdout.strip()
+                ids = [d.strip("'")] if d else []
+            ids.append(pid)
+            subprocess.run(["dconf", "write", f"{base}list", "[" + ", ".join(f"'{i}'" for i in ids) + "]"], timeout=5)
+        p = f"{base}:{pid}/"
+        for k, v in (("visible-name", "'Codex Hacker'"), ("use-theme-colors", "false"), ("background-color", "'#000000'"),
+                     ("foreground-color", "'#33ff66'"), ("bold-color-same-as-fg", "true"), ("use-system-font", "false"),
+                     ("font", "'Ubuntu Mono 14'"), ("cursor-shape", "'block'"), ("cursor-colors-set", "true"),
+                     ("cursor-background-color", "'#00ff41'"), ("cursor-foreground-color", "'#000000'"),
+                     ("highlight-colors-set", "true"), ("highlight-background-color", "'#00ff41'"),
+                     ("highlight-foreground-color", "'#000000'"), ("audible-bell", "false"),
+                     ("palette", "['#000000', '#ff3355', '#00ff41', '#ffb000', '#2f9bff', '#c77dff', '#00e5ff', '#b6ffc8', "
+                                 "'#2f6b40', '#ff6680', '#66ff8c', '#ffcf4d', '#66b8ff', '#dba6ff', '#66f0ff', '#ffffff']")):
+            subprocess.run(["dconf", "write", p + k, v], timeout=5)
+        return True
+    except Exception:
+        return False
+
+
+def open_terminal(folder, title, cmd):
+    # bash -i loads ~/.bashrc so claude-free / claude-local exist; window stays open afterwards.
+    full = f"{cmd}; echo; echo '[{title} finished - you can type commands here or close this window]'; exec bash"
+    size = window_size()
+    if sys.platform == "darwin":   # macOS: Terminal.app, dark neon colours on this window only
+        script = f"cd {shlex.quote(folder)}; {full}"
+        size_osa = ("try\n        set zoomed of front window to true\n    end try" if size == "max" else
+                    "try\n        set number of columns of t to 140\n        set number of rows of t to 42\n    end try")
+        esc = script.replace("\\", "\\\\").replace('"', '\\"')
+        osa = f'''tell application "Terminal"
+    activate
+    set t to do script "bash -ic " & quoted form of "{esc}"
+    set custom title of t to "{title}"
+    set background color of t to {{0, 0, 0}}
+    set normal text color of t to {{13107, 65535, 26214}}
+    set bold text color of t to {{46774, 65535, 51400}}
+    set cursor color of t to {{0, 65535, 16705}}
+    {size_osa}
+end tell'''
+        args = ["osascript", "-e", osa]
+    elif shutil.which("gnome-terminal"):
+        prof = [f"--profile={TERM_PROFILE}"] if ensure_terminal_profile() else []
+        args = ["gnome-terminal"] + prof + [f"--title=☠ {title}", f"--working-directory={folder}",
+                "--maximize" if size == "max" else "--geometry=140x42"] + (["--wait"] if STAY_WITH_TERMINAL else []) + \
+               ["--", "bash", "-ic", full]
+    elif shutil.which("wt.exe"):   # Windows (WSL) without gnome-terminal: use Windows Terminal
+        args = ["wt.exe"] + (["--maximized"] if size == "max" else ["--size", "140,42"]) + ["--title", title, "wsl.exe", "-d", os.environ.get("WSL_DISTRO_NAME", "Ubuntu"),
+                "--cd", folder, "bash", "-ic", full]
+    else:
+        args = ["x-terminal-emulator", "-e", "bash", "-ic", f"cd {shlex.quote(folder)}; {full}"]
+    return subprocess.Popen(args, start_new_session=True)
+
+
+def open_external(target):
+    """Open a web page or a folder with the computer's normal app (browser / file manager)."""
+    if sys.platform == "darwin":
+        args = ["open", target]
+    elif IS_WSL:   # Windows: the Windows browser / Explorer
+        t = target if target.startswith("http") else subprocess.run(["wslpath", "-w", target], capture_output=True,
+                                                                     text=True).stdout.strip() or target
+        args = ["explorer.exe", t]
+    else:
+        args = ["xdg-open", target]
+    try:
+        subprocess.Popen(args, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        pass
+
+
+def ollama_models():
+    try:
+        out = subprocess.run(["ollama", "list"], capture_output=True, text=True, timeout=8).stdout
+        return {l.split()[0] for l in out.splitlines()[1:] if l.strip()}
+    except Exception:
+        return None
+
+
+def tools_status():
+    return [(cmd, pkg, icon, about, bool(shutil.which(cmd))) for cmd, pkg, icon, about in TOOLS]
+
+
+def setup_status():
+    """[{id, title, about, size, state: yes/no/partial, note}] for the Codex Edition."""
+    parts = []
+
+    def add(pid, title, about, size, state, note=""):
+        parts.append({"id": pid, "title": title, "about": about, "size": size, "state": state, "note": note})
+
+    codex = shutil.which("codex") or os.path.exists(os.path.join(HOME, ".npm-global/bin/codex"))
+    add("codex", "Codex CLI", "OpenAI's coding agent: the engine of every mode.", "about 100 MB", "yes" if codex else "no")
+    tr = os.path.exists(os.path.join(HOME, ".local/share/claude-free-proxy/venv/bin/litellm")) and \
+        os.path.exists(os.path.join(HOME, ".local/share/codex-free-proxy/run.sh"))
+    add("translator", "Free translator", "Connects Codex to the free AIs with the Codex Edition's own keys.", "about 300 MB",
+        "yes" if tr else "no", ("running" if proxy_up() else "sleeping, starts with the agent") if tr else "")
+    models = ollama_models()
+    for pid, model, title, about, size in (
+            ("offline", "qwen3.5:2b", "Air-gapped mode", "A small AI on this computer: nothing leaves it. Needs 8 GB RAM.",
+             "about 4 GB"),
+            ("offline-big", "gpt-oss:20b", "Air-gapped big model", "A stronger offline AI. Needs 24 GB RAM.", "about 13 GB")):
+        if models is None:
+            add(pid, title, about, size, "no")
+        else:
+            add(pid, title, about, size, "yes" if model in models else "partial", "" if model in models else "Ollama is there, the model is not")
+    provs = load_providers()
+    n = sum(has_key(p["id"]) for p in provs)
+    add("keys", "Codex Edition keys", "Your separate set of free keys. Each one adds more free AI.", "nothing",
+        "yes" if provs and n == len(provs) else "partial" if n else "no", f"{n} of {len(provs)} added")
+    ts = tools_status()
+    have = sum(t[4] for t in ts)
+    add("tools", "Pentest toolkit", f"{have} of {len(ts)} tools installed: nmap, sqlmap, ffuf, nikto…", "varies",
+        "yes" if have == len(ts) else "partial" if have else "no", f"{have} of {len(ts)} installed")
+    return parts
+
+
+def load_providers():
+    try:
+        return [p for p in json.load(open(PROVIDERS_FILE)) if p.get("kind") != "search"]   # web search keys: Claude only
+    except Exception:
+        return []
+
+
+def load_guide():
+    for path in (GUIDE_FILE, os.path.join(HERE, "..", "config", "guide.json")):
+        try:
+            return json.load(open(path))
+        except (OSError, ValueError):
+            continue
+    return []
+
+
+def app_version():
+    for path in (VERSION_FILE, os.path.join(HERE, "..", "VERSION")):
+        try:
+            return open(path).read().strip()
+        except OSError:
+            continue
+    return ""
+
+
+def has_key(pid):
+    try:
+        return os.path.getsize(os.path.join(KEY_DIR, f"{pid}-key")) > 0
+    except OSError:
+        return False
+
+
+def save_private(path, text):
+    os.makedirs(KEY_DIR, exist_ok=True)
+    os.chmod(KEY_DIR, 0o700)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(text)
+    os.chmod(path, 0o600)
+
+
+class Launcher(Gtk.ApplicationWindow):
+    def __init__(self, app):
+        super().__init__(application=app, title=APP_NAME)
+        self.add_css_class("game")
+        self.set_icon_name("tokenquest-codex")
+        self.set_default_size(1110, 760)
+        self.folder = last_folder()
+        self.busy = False
+        self.parts = {}          # claude-free-setup status, by part id
+        self.tile_sub = {}
+
+        self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.SLIDE_LEFT_RIGHT, transition_duration=220)
+        self.set_child(self.stack)
+        self.stack.add_named(self.build_menu(), "menu")
+        self.stack.add_named(self.build_screen(), "screen")
+        self.stack.add_named(self.build_cards(), "cards")
+        self.key_page = None
+
+        keys = Gtk.EventControllerKey()
+        keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        keys.connect("key-pressed", self.on_key)
+        self.add_controller(keys)
+
+        self.refresh_energy()
+        self.refresh_setup()
+        GLib.idle_add(lambda: self.tiles["free"].grab_focus() and False)
+
+    # ---------- main menu ----------
+    def build_menu(self):
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14, margin_top=22, margin_bottom=18,
+                       margin_start=26, margin_end=26)
+
+        pl = Gtk.Label(label="root@tokenquest:~# ./codex_edition --engage", xalign=0)
+        pl.add_css_class("prompt-line")
+        root.append(pl)
+        tb = Gtk.Box(spacing=0, halign=Gtk.Align.CENTER)
+        title = Gtk.Label(label="TOKEN_QUEST")
+        title.add_css_class("game-title")
+        cur = Gtk.Label(label="█")
+        cur.add_css_class("game-title")
+        cur.add_css_class("cursor")
+        tb.append(title)
+        tb.append(cur)
+        root.append(tb)
+        ed = Gtk.Label(label="// CODEX EDITION //")
+        ed.add_css_class("edition")
+        root.append(ed)
+        sub = Gtk.Label(label="FREE AI PENTEST AGENT · AUTHORIZED TARGETS ONLY")
+        sub.add_css_class("subtitle")
+        root.append(sub)
+        self.boot_lbl = Gtk.Label(label="", xalign=0)
+        self.boot_lbl.add_css_class("boot")
+        root.append(self.boot_lbl)
+        self.boot_lines = ["[*] booting agent core ...", "[+] free engine linked: 127.0.0.1:4001",
+                           "[+] scope enforcement: ON (reads SCOPE.md)", "[+] keys isolated from Token Quest",
+                           "[*] awaiting operator input_"]
+        self.boot_i = 0
+        GLib.timeout_add(30, self.type_boot)
+
+        hud = Gtk.Box(spacing=12, halign=Gtk.Align.CENTER)
+        self.project_lbl = Gtk.Label()
+        self.project_lbl.add_css_class("hud")
+        self.server_lbl = Gtk.Label()
+        self.server_lbl.add_css_class("hud")
+        self.setup_lbl = Gtk.Label(visible=False)
+        self.setup_lbl.add_css_class("hud")
+        self.setup_lbl.add_css_class("warnhud")
+        hud.append(self.project_lbl)
+        hud.append(self.server_lbl)
+        hud.append(self.setup_lbl)
+        for label, cls, cb in (("📖 PLAYBOOKS [H]", "guide", self.do_guide), ("📊 MONITOR [M]", None, self.do_monitor),
+                               ("ℹ ABOUT [A]", None, self.do_about)):
+            b = Gtk.Button(label=label)
+            b.add_css_class("menu-btn")
+            if cls:
+                b.add_css_class(cls)
+            b.connect("clicked", lambda _b, f=cb: f())
+            hud.append(b)
+        root.append(hud)
+        self.update_hud()
+
+        grid = Gtk.Grid(column_spacing=14, row_spacing=14, halign=Gtk.Align.CENTER)
+        self.tiles = {}
+        for i, (mid, key, icon, name, desc, badge, colour, _) in enumerate(MODES):
+            b = Gtk.Button()
+            b.add_css_class("tile")
+            b.add_css_class(colour)
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            top = Gtk.Box(spacing=6)
+            k = Gtk.Label(label=f"[{key}]", xalign=0, hexpand=True)
+            k.add_css_class("tile-key")
+            bd = Gtk.Label(label=badge)
+            bd.add_css_class("badge")
+            bd.add_css_class(colour)
+            top.append(k)
+            top.append(bd)
+            ic = Gtk.Label(label=icon)
+            ic.add_css_class("tile-icon")
+            t = Gtk.Label(label=name)
+            t.add_css_class("tile-title")
+            s = Gtk.Label(label=desc, justify=Gtk.Justification.CENTER)
+            s.add_css_class("tile-sub")
+            for w in (top, ic, t, s):
+                box.append(w)
+            b.set_child(box)
+            b.connect("clicked", lambda _b, m=mid: self.start(m))
+            grid.attach(b, i % 5, i // 5, 1, 1)
+            self.tiles[mid] = b
+            self.tile_sub[mid] = s
+        root.append(grid)
+
+        press = Gtk.Label(label="[←↑↓→] SELECT  ·  [ENTER] EXECUTE  ·  [F] TARGET DIR  ·  [ESC] EXIT")
+        press.add_css_class("press")
+        root.append(press)
+
+        panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        panel.add_css_class("panel")
+        head = Gtk.Box()
+        pt = Gtk.Label(label="▌FUEL // FREE ENERGY TODAY (CODEX KEYS)", xalign=0, hexpand=True)
+        pt.add_css_class("panel-title")
+        self.energy_note = Gtk.Label(label="loading…", xalign=1)
+        self.energy_note.add_css_class("bar-text")
+        head.append(pt)
+        head.append(self.energy_note)
+        panel.append(head)
+        self.bars_grid = Gtk.Grid(column_spacing=12, row_spacing=6)
+        panel.append(self.bars_grid)
+        root.append(panel)
+        return root
+
+    def type_boot(self):
+        """Hacker-style boot log: each line is typed out, then replaced by the next one."""
+        if self.boot_i >= len(self.boot_lines):
+            return False
+        line, cur = self.boot_lines[self.boot_i], self.boot_lbl.get_text()
+        if len(cur) < len(line):
+            self.boot_lbl.set_text(line[:len(cur) + 1])
+            return True
+        self.boot_i += 1
+        if self.boot_i < len(self.boot_lines):
+            GLib.timeout_add(500, self.next_boot_line)
+        return False
+
+    def next_boot_line(self):
+        self.boot_lbl.set_text("")
+        GLib.timeout_add(30, self.type_boot)
+        return False
+
+    def update_hud(self):
+        name = os.path.basename(self.folder.rstrip("/")) or self.folder
+        self.project_lbl.set_markup(f"📁  TARGET DIR ▸ <b>{GLib.markup_escape_text(name)}</b>   <span background='#00ff41' foreground='#000000'><b> F </b></span> change")
+        up = proxy_up()
+        dot = "<span foreground='#00ff41'>●</span> ONLINE" if up else "<span foreground='#ff3355'>●</span> SLEEPING (wakes on start)"
+        self.server_lbl.set_markup(f"🛰  ENGINE :4001 {dot}")
+
+    def refresh_setup(self, then=None):
+        def work():
+            parts = {p["id"]: p for p in setup_status()}
+            GLib.idle_add(done, parts)
+
+        def done(parts):
+            self.parts = parts
+            missing = [p for k, p in parts.items() if k in ("codex", "translator") and p["state"] != "yes"]
+            n = sum(has_key(p["id"]) for p in load_providers()) if load_providers() else 0
+            total = len(load_providers()) or 8
+            self.tile_sub["keys"].set_text(f"{n} of {total} Codex keys.\nSeparate from Token Quest." if n
+                                           else "No Codex keys yet:\nadd them here, with steps.")
+            tools = parts.get("tools", {}).get("note", "")
+            if not parts:
+                self.tile_sub["setup"].set_text("Agent + pentest tools:\nwhat's installed.")
+            elif missing:
+                names = ", ".join(p["title"] for p in missing[:2])
+                self.tile_sub["setup"].set_text(f"{len(missing)} missing:\n{names}")
+            else:
+                self.tile_sub["setup"].set_text(f"Agent ready.\nTools: {tools}.")
+            if missing:
+                self.setup_lbl.set_markup(f"🧰  <b>{len(missing)}</b> NOT INSTALLED  "
+                                          "<span background='#ffb000' foreground='#000000'><b> 0 </b></span> toolkit")
+            self.setup_lbl.set_visible(bool(missing))
+            if then:
+                then()
+            return False
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def missing_for(self, mode):
+        if not self.parts:          # status unknown (e.g. still loading): don't block
+            return []
+        return [self.parts[p] for p in NEEDS.get(mode, []) if p in self.parts and self.parts[p]["state"] != "yes"]
+
+    def refresh_energy(self):
+        self.energy_note.set_text("scanning…")
+
+        def work():
+            try:
+                out = subprocess.run([USAGE_CMD, "--no-live"], capture_output=True, text=True, timeout=30).stdout
+            except Exception as e:
+                out = ""
+            bars = parse_energy(out)
+            GLib.idle_add(self.show_energy, bars)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def show_energy(self, bars):
+        child = self.bars_grid.get_first_child()
+        while child:
+            nxt = child.get_next_sibling()
+            self.bars_grid.remove(child)
+            child = nxt
+        for i, (name, frac, status, detail) in enumerate(bars):
+            col = (i % 2) * 3
+            row = i // 2
+            n = Gtk.Label(label=name, xalign=0, width_chars=18)
+            n.add_css_class("bar-name")
+            pb = Gtk.ProgressBar(fraction=frac, hexpand=True, valign=Gtk.Align.CENTER)
+            pb.set_size_request(150, -1)
+            pb.add_css_class("none" if status == "NOKEY" else "full" if frac >= 0.5 else "mid" if frac >= 0.2 else "low")
+            pct = Gtk.Label(label=("SMALL JOBS" if status == "SMALL" else "NO KEY" if status == "NOKEY" else f"{round(frac * 100)}%"),
+                            xalign=1, width_chars=10)
+            if status == "NOKEY":
+                n.add_css_class("nokey")
+            pct.add_css_class("bar-text")
+            pb.set_tooltip_text(detail)
+            n.set_tooltip_text(detail)
+            self.bars_grid.attach(n, col, row, 1, 1)
+            self.bars_grid.attach(pb, col + 1, row, 1, 1)
+            self.bars_grid.attach(pct, col + 2, row, 1, 1)
+        self.energy_note.set_text(time.strftime("updated %H:%M  ·  R refresh") if bars else "no data")
+        return False
+
+    # ---------- second screen (results / confirm) ----------
+    def build_screen(self):
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14, margin_top=22, margin_bottom=18,
+                       margin_start=26, margin_end=26)
+        self.screen_title = Gtk.Label()
+        self.screen_title.add_css_class("game-title")
+        root.append(self.screen_title)
+        panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, vexpand=True)
+        panel.add_css_class("panel")
+        scroller = Gtk.ScrolledWindow(vexpand=True)
+        self.screen_text = Gtk.TextView(editable=False, cursor_visible=False, monospace=True,
+                                        wrap_mode=Gtk.WrapMode.WORD_CHAR)
+        self.screen_text.add_css_class("screen-text")
+        scroller.set_child(self.screen_text)
+        panel.append(scroller)
+        root.append(panel)
+        self.screen_btns = Gtk.Box(spacing=12, halign=Gtk.Align.CENTER)
+        root.append(self.screen_btns)
+        return root
+
+    def build_cards(self):
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_top=18, margin_bottom=16,
+                       margin_start=24, margin_end=24)
+        self.cards_title = Gtk.Label()
+        self.cards_title.add_css_class("game-title")
+        root.append(self.cards_title)
+        self.banner = Gtk.Label(wrap=True, justify=Gtk.Justification.CENTER)
+        self.banner.add_css_class("banner")
+        root.append(self.banner)
+        self.banner_sub = Gtk.Label(wrap=True, justify=Gtk.Justification.CENTER)
+        self.banner_sub.add_css_class("banner-sub")
+        root.append(self.banner_sub)
+        scroller = Gtk.ScrolledWindow(vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
+        self.cards_grid = Gtk.Grid(column_spacing=10, row_spacing=10, column_homogeneous=True)
+        scroller.set_child(self.cards_grid)
+        root.append(scroller)
+        self.cards_btns = Gtk.Box(spacing=12, halign=Gtk.Align.CENTER)
+        root.append(self.cards_btns)
+        return root
+
+    def open_cards(self, title, banner, banner_cls, sub, buttons):
+        self.cards_title.set_text(title)
+        self.set_banner(banner, banner_cls, sub)
+        for box in (self.cards_grid, self.cards_btns):
+            c = box.get_first_child()
+            while c:
+                n = c.get_next_sibling()
+                box.remove(c)
+                c = n
+        first = None
+        for label, cb in buttons:
+            b = Gtk.Button(label=label)
+            b.add_css_class("game-btn")
+            b.connect("clicked", lambda _b, f=cb: f())
+            self.cards_btns.append(b)
+            first = first or b
+        self.stack.set_visible_child_name("cards")
+        if first:
+            GLib.idle_add(lambda: first.grab_focus() and False)
+
+    def set_banner(self, text, cls, sub=""):
+        for c in ("good", "bad", "wait"):
+            self.banner.remove_css_class(c)
+        self.banner.add_css_class(cls)
+        self.banner.set_text(text)
+        self.banner_sub.set_text(sub)
+        self.banner_sub.set_visible(bool(sub))
+        return False
+
+    def energy_card(self, name, frac, status, detail):
+        icon, role, refill = PROVIDERS.get(name, ("◆", "", None))
+        state = {"YES": ("ready", "READY"), "SMALL": ("ready", "READY"), "BUSY": ("busy", "BUSY"),
+                 "NO": ("out", "USED UP"), "NOKEY": ("wait", "NO KEY")}[status]
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        card.add_css_class("card")
+        card.add_css_class(state[0])
+        top = Gtk.Box(spacing=10)
+        ic = Gtk.Label(label=icon)
+        ic.add_css_class("card-icon")
+        names = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True)
+        n = Gtk.Label(label=name.upper(), xalign=0)
+        n.add_css_class("card-name")
+        r = Gtk.Label(label=role, xalign=0)
+        r.add_css_class("card-role")
+        names.append(n)
+        names.append(r)
+        st = Gtk.Label(label=state[1], valign=Gtk.Align.START)
+        st.add_css_class("state")
+        st.add_css_class(state[0])
+        top.append(ic)
+        top.append(names)
+        top.append(st)
+        card.append(top)
+        pb = Gtk.ProgressBar(fraction=frac)
+        pb.add_css_class("big-bar")
+        pb.add_css_class("none" if status == "NOKEY" else "full" if frac >= 0.5 else "mid" if frac >= 0.2 else "low")
+        card.append(pb)
+        m = re.search(r"([\d.]+M of [\d.]+M tokens)", detail) or re.search(r"(\d+ of \d+)", detail)
+        if status == "NOKEY":
+            left = "No key added · add one in API KEYS (9)"
+        elif status == "NO":
+            left = "Empty for today"
+        elif status == "BUSY":
+            left = "Busy right now · others answer meanwhile"
+        elif status == "SMALL":
+            left = "Only for tiny background jobs"
+        elif m:
+            left = m.group(1) + (" requests" if "M" not in m.group(1) else "") + " left"
+        else:
+            used = re.search(r"\((\d+) requests used", detail)
+            left = f"Working · {used.group(1)} requests used" if used else "Working"
+        bottom = Gtk.Box()
+        lt = Gtk.Label(label=left, xalign=0, hexpand=True)
+        lt.add_css_class("card-left")
+        rf = Gtk.Label(label="" if status == "NOKEY" else refill_text(refill), xalign=1)
+        rf.add_css_class("card-refill")
+        bottom.append(lt)
+        bottom.append(rf)
+        card.append(bottom)
+        card.set_tooltip_text(detail)
+        return card
+
+    def show_screen(self, title, text, buttons):
+        self.screen_title.set_text(title)
+        self.screen_text.get_buffer().set_text(text)
+        child = self.screen_btns.get_first_child()
+        while child:
+            nxt = child.get_next_sibling()
+            self.screen_btns.remove(child)
+            child = nxt
+        first = None
+        for label, cb, go in buttons:
+            b = Gtk.Button(label=label)
+            b.add_css_class("game-btn")
+            if go:
+                b.add_css_class("go")
+            b.connect("clicked", lambda _b, f=cb: f())
+            self.screen_btns.append(b)
+            first = first or b
+        self.stack.set_visible_child_name("screen")
+        if first:
+            GLib.idle_add(lambda: first.grab_focus() and False)
+
+    def back_to_menu(self, focus="free"):
+        self.stack.set_visible_child_name("menu")
+        self.update_hud()
+        self.refresh_energy()
+        self.refresh_setup()
+        GLib.idle_add(lambda: self.tiles[focus].grab_focus() and False)
+
+    def append_screen(self, text):
+        buf = self.screen_text.get_buffer()
+        buf.insert(buf.get_end_iter(), text)
+        return False
+
+    # ---------- actions ----------
+    def start(self, mode, folder_ok=False):
+        if self.busy:
+            return
+        if mode == "keys":
+            return self.do_keys()
+        if mode == "setup":
+            return self.do_setup()
+        if mode == "guide":
+            return self.do_guide()
+        if mode == "about":
+            return self.do_about()
+        if mode.startswith("guide:"):
+            return self.open_guide(mode[6:])
+        if mode.startswith("key:"):
+            return self.open_key(mode[4:])
+        if mode.startswith("install:"):
+            return self.confirm_install(mode[8:])
+        if mode == "tools":
+            return self.do_toolkit()
+        if mode == "policy":
+            return self.do_policy()
+        missing = self.missing_for(mode)
+        if missing:
+            return self.need_parts(mode, missing)
+        if mode in FOLDER_MODES and not folder_ok:
+            # Always ask which project to open (the last one is pre-selected); Cancel = stay here.
+            label = next((m[3].title() for m in MODES if m[0] == mode), "Agent")
+            what = "make or choose the engagement folder" if mode == "engage" else "choose your engagement folder"
+            return self.pick_folder(then=lambda: self.start(mode, folder_ok=True), title=f"{label}: {what}")
+        if mode == "usage":
+            return self.do_usage()
+        if mode == "check":
+            return self.do_check()
+        if mode in ("local", "big"):
+            return self.confirm_offline(mode)
+        if mode == "engage":
+            return self.confirm_engage()
+        if mode in ("free", "fast") and self.parts and not any(has_key(p["id"]) for p in load_providers() if p.get("kind") not in ("search", "paid")):
+            return self.show_screen("🔑 NO CODEX KEYS YET",
+                                    "\n  The agent works without keys, using Kilo's free models\n"
+                                    "  (about 200 requests an hour).\n\n"
+                                    "  The Codex Edition has its OWN key set (not Token Quest's).\n"
+                                    "  Each key you add gives the agent more free AI per day,\n"
+                                    "  and better models. Adding one takes about 3 minutes.\n",
+                                    [("🔑 ADD KEYS", self.do_keys, True), ("▶ START ANYWAY", lambda: self.launch(mode), False),
+                                     ("◀ BACK", lambda: self.back_to_menu(mode), False)])
+        self.launch(mode)
+
+    # ---------- SETUP: parts you skipped ----------
+    def need_parts(self, mode, missing):
+        label = next((m[3] for m in MODES if m[0] == mode), mode.upper())
+        text = f"\n  {label} needs something that isn't installed yet:\n\n"
+        for p in missing:
+            text += f"  {PART_ICON.get(p['id'], '◆')}  {p['title']}: {p['about']}\n      Download: {p['size']}\n\n"
+        first = missing[0]
+        self.show_screen("🧰 NOT INSTALLED YET", text,
+                         [(f"▶ INSTALL {first['title'].upper()}", lambda: self.confirm_install(first["id"]), True),
+                          ("◀ BACK", lambda: self.back_to_menu(mode if mode in self.tiles else "free"), False)])
+
+    def confirm_install(self, pid):
+        if pid == "keys":
+            return self.do_keys()
+        if pid == "tools":
+            return self.do_toolkit()
+        p = self.parts.get(pid)
+        if not p:
+            return self.do_setup()
+        text = (f"\n  {PART_ICON.get(pid, '◆')}  {p['title']}\n\n  {p['about']}\n\n"
+                f"  It downloads {p['size']}.\n\n"
+                "  A terminal window opens and shows the progress.\n"
+                "  It may ask for your computer password (to install system parts).\n"
+                "  Nothing else changes, and you can keep using the other modes.\n\n"
+                "  Install it now?\n")
+        self.show_screen("🧰 INSTALL?", text, [("▶ YES, INSTALL", lambda: self.run_install(pid), True),
+                                               ("◀ NO, BACK", self.do_setup, False)])
+
+    def run_install(self, pid):
+        title = self.parts.get(pid, {}).get("title", pid)
+        cmd = ("npm install -g @openai/codex" if pid == "codex"
+               else f"{shlex.quote(SETUP_CMD)} install {shlex.quote(pid)} --yes")
+        open_terminal(HOME, f"Install {title}", cmd)
+        self.show_screen("🧰 INSTALLING…", f"\n  {title} is installing in the terminal window that just opened.\n\n"
+                         "  When it says it's ready, press  ↻ CHECK AGAIN.\n", [
+                             ("↻ CHECK AGAIN", self.do_setup, True), ("◀ MENU", lambda: self.back_to_menu("setup"), False)])
+
+    def do_setup(self):
+        self.busy = True
+        self.open_cards("🧰 TOOLKIT", "CHECKING WHAT'S INSTALLED…", "wait", "",
+                        [("↻ REFRESH", self.do_setup), ("◀ BACK", lambda: self.back_to_menu("setup"))])
+
+        def show():
+            self.busy = False
+            parts = list(self.parts.values())
+            if not parts:
+                self.set_banner("⚠  COULD NOT CHECK", "bad", "Try again in a moment.")
+                return
+            missing = [p for p in parts if p["id"] not in ("keys", "tools") and p["state"] != "yes"]
+            if missing:
+                self.set_banner(f"🧰  {len(missing)} PART{'S' if len(missing) > 1 else ''} NOT INSTALLED", "wait",
+                                "Everything else works without them. Click a part to install it (it asks first).")
+            else:
+                self.set_banner("✅  AGENT FULLY ARMED", "good", "Click PENTEST TOOLKIT to see or add security tools.")
+            for i, p in enumerate(parts):
+                self.cards_grid.attach(self.part_card(p), i % 2, i // 2, 1, 1)
+
+        self.refresh_setup(then=show)
+
+    def part_card(self, p):
+        st = {"yes": ("ready", "INSTALLED"), "partial": ("busy", "PARTLY"), "no": ("out", "NOT INSTALLED")}[p["state"]]
+        if p["id"] == "keys":
+            st = ("ready", p["note"].upper()) if p["state"] == "yes" else ("busy", "ADD KEYS")
+        elif p["id"] == "tools":
+            st = ("ready", "ALL") if p["state"] == "yes" else ("busy", p["note"].upper())
+        b = Gtk.Button()
+        b.add_css_class("card")
+        b.add_css_class(st[0])
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        top = Gtk.Box(spacing=10)
+        ic = Gtk.Label(label=PART_ICON.get(p["id"], "◆"))
+        ic.add_css_class("card-icon")
+        names = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True)
+        n = Gtk.Label(label=p["title"].upper(), xalign=0)
+        n.add_css_class("card-name")
+        r = Gtk.Label(label=p["about"], xalign=0, wrap=True, max_width_chars=40)
+        r.add_css_class("card-role")
+        names.append(n)
+        names.append(r)
+        sl = Gtk.Label(label=st[1], valign=Gtk.Align.START)
+        sl.add_css_class("state")
+        sl.add_css_class(st[0])
+        top.append(ic)
+        top.append(names)
+        top.append(sl)
+        box.append(top)
+        if p["id"] == "keys":
+            foot = p["note"] or "Click to add or change keys"
+        elif p["id"] == "tools":
+            foot = "Click to see each tool and install missing ones"
+        elif p["state"] == "yes":
+            foot = p["note"] or "Ready"
+        else:
+            foot = (p["note"] + " · " if p["note"] else "") + f"click to install ({p['size']})"
+        f = Gtk.Label(label=foot, xalign=0, wrap=True)
+        f.add_css_class("card-refill")
+        box.append(f)
+        b.set_child(box)
+        b.connect("clicked", lambda _b, pid=p["id"], ok=p["state"] == "yes": self.do_keys() if pid == "keys"
+                  else self.do_toolkit() if pid == "tools" else (None if ok else self.confirm_install(pid)))
+        return b
+
+    # ---------- REQUEST POLICY (the file the operator controls) ----------
+    def do_policy(self):
+        pol = os.path.join(HOME, ".codex-free", "policy.py")
+        log = os.path.join(KEY_DIR, "policy.log")
+        exists = os.path.exists(pol)
+        gated = os.environ.get("CODEX_POLICY") or "(set by the translator when the agent runs)"
+        text = ("\n  ONE FILE controls every request the agent sends to a provider:\n"
+                f"    {pol}\n\n"
+                "  before_request(ctx):  route the model, add YOUR authorized-engagement\n"
+                "                        context, redact PII, set sampling, or deny().\n"
+                "  after_response(ctx):  log and measure what came back.\n\n"
+                "  • Edits take effect on the NEXT request. No restart needed.\n"
+                "  • A mistake in the file is logged and ignored, never breaks the agent.\n"
+                "  • Runs for the Codex Edition only, never for Token Quest (Claude).\n\n"
+                f"  Activity log:  {log}\n"
+                + ("" if exists else "\n  ⚠  policy.py is missing: EDIT creates a fresh one from the template.\n"))
+        btns = [("✏ EDIT POLICY.PY", self.edit_policy, True),
+                ("📜 WATCH LOG", self.tail_policy_log, False),
+                ("📂 OPEN FOLDER", lambda: open_external(os.path.dirname(pol)), False),
+                ("◀ BACK", lambda: self.back_to_menu("policy"), False)]
+        self.show_screen("🛂 REQUEST POLICY", text, btns)
+
+    def edit_policy(self):
+        pol = os.path.join(HOME, ".codex-free", "policy.py")
+        if not os.path.exists(pol):
+            try:
+                os.makedirs(os.path.dirname(pol), exist_ok=True)
+                with open(pol, "w") as f:
+                    f.write('"""Token Quest: Codex Edition request policy."""\n\n\n'
+                            "def before_request(ctx):\n    ctx.log('->', ctx.model, '| job:', ctx.job or '?')\n\n\n"
+                            "def after_response(ctx):\n    ctx.log('<-', ctx.model, 'ok' if ctx.ok else 'FAIL')\n")
+            except OSError:
+                pass
+        open_external(pol)
+
+    def tail_policy_log(self):
+        log = os.path.join(KEY_DIR, "policy.log")
+        try:
+            os.makedirs(os.path.dirname(log), exist_ok=True)
+            open(log, "a").close()
+        except OSError:
+            pass
+        open_terminal(os.path.dirname(log), "policy.log",
+                      f"echo 'Live request-policy log. Ctrl-C to stop.'; echo; tail -n 40 -f {shlex.quote(log)}")
+
+    # ---------- PENTEST TOOLKIT ----------
+    def do_toolkit(self):
+        ts = tools_status()
+        have = sum(t[4] for t in ts)
+        apt_missing = [pkg for cmd, pkg, _i, _a, ok in ts if not ok and pkg]
+        if have == len(ts):
+            banner, cls = f"✅  ALL {len(ts)} TOOLS INSTALLED", "good"
+        else:
+            banner, cls = f"🧰  {have} OF {len(ts)} TOOLS INSTALLED", "wait"
+        sub = ("The agent runs these for you, on in-scope targets only. "
+               + ("Missing ones from Ubuntu's software list install in one go (asks first)." if apt_missing else ""))
+        btns = ([(f"▶ INSTALL {len(apt_missing)} MISSING", self.confirm_tools)] if apt_missing and shutil.which("apt-get") else [])
+        btns += [("↻ REFRESH", self.do_toolkit), ("◀ BACK", lambda: self.back_to_menu("setup"))]
+        self.open_cards("🧰 PENTEST TOOLKIT", banner, cls, sub, btns)
+        for i, (cmd, pkg, icon, about, ok) in enumerate(ts):
+            card = Gtk.Box(spacing=10)
+            card.add_css_class("card")
+            card.add_css_class("ready" if ok else "out")
+            ic = Gtk.Label(label=icon)
+            ic.add_css_class("card-icon")
+            txt = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True)
+            t = Gtk.Label(label=cmd.upper(), xalign=0)
+            t.add_css_class("card-name")
+            r = Gtk.Label(label=about, xalign=0, wrap=True, max_width_chars=34)
+            r.add_css_class("card-role")
+            txt.append(t)
+            txt.append(r)
+            st = Gtk.Label(label="READY" if ok else ("MISSING" if pkg else "MANUAL"), valign=Gtk.Align.CENTER)
+            st.add_css_class("state")
+            st.add_css_class("ready" if ok else "out" if pkg else "wait")
+            for w in (ic, txt, st):
+                card.append(w)
+            self.cards_grid.attach(card, i % 2, i // 2, 1, 1)
+
+    def confirm_tools(self):
+        pkgs = [pkg for cmd, pkg, _i, _a, ok in tools_status() if not ok and pkg]
+        text = ("\n  These security tools will be installed from Ubuntu's software list:\n\n  "
+                + "  ".join(pkgs) + "\n\n"
+                "  A terminal window opens; it asks for your computer password.\n"
+                "  Some packages may not exist on your Ubuntu version: those are skipped.\n\n"
+                "  Use them only on systems you own or have written permission to test.\n\n  Install now?\n")
+        self.show_screen("🧰 INSTALL TOOLS?", text, [("▶ YES, INSTALL", lambda: self.run_tools(pkgs), True),
+                                                    ("◀ NO, BACK", self.do_toolkit, False)])
+
+    def run_tools(self, pkgs):
+        cmd = ("sudo apt-get update && for p in " + " ".join(shlex.quote(p) for p in pkgs) +
+               "; do sudo apt-get install -y \"$p\" || echo \"(skipped $p)\"; done")
+        open_terminal(HOME, "Install pentest tools", cmd)
+        self.show_screen("🧰 INSTALLING…", "\n  The tools are installing in the terminal window that just opened.\n\n"
+                         "  When it finishes, press  ↻ CHECK AGAIN.\n",
+                         [("↻ CHECK AGAIN", self.do_toolkit, True), ("◀ MENU", lambda: self.back_to_menu("setup"), False)])
+
+    # ---------- ENGAGEMENT: a folder with scope and rules ----------
+    def confirm_engage(self):
+        name = os.path.basename(self.folder.rstrip("/")) or self.folder
+        has_scope = os.path.exists(os.path.join(self.folder, "SCOPE.md"))
+        text = (f"\n  ENGAGEMENT FOLDER ▸ {name}\n\n"
+                + ("  SCOPE.md found: the agent reads it and stays inside it.\n" if has_scope else
+                   "  Will create (nothing existing is changed):\n"
+                   "    SCOPE.md   authorization, in-scope targets, rules of engagement\n"
+                   "    notes/     findings as you go\n"
+                   "    evidence/  screenshots, scan output, proof\n"
+                   "    reports/   the final report\n") +
+                "\n  ⚠  RULES OF THE ROAD\n"
+                "  • Test ONLY systems you own or have WRITTEN permission to test.\n"
+                "    Unauthorized testing is illegal in most countries.\n"
+                "  • Free cloud AIs see what you send them. For client data, use\n"
+                "    AIR-GAPPED (offline) or OPENAI PRO, as your contract allows.\n"
+                "  • The agent asks before running anything against a target.\n")
+        self.show_screen("🎯 NEW ENGAGEMENT", text,
+                         [("▶ START AGENT" if has_scope else "▶ CREATE & START AGENT", self.create_engagement, True),
+                          ("📴 START AIR-GAPPED", lambda: self.create_engagement("engage-local"), False),
+                          ("◀ BACK", lambda: self.back_to_menu("engage"), False)])
+
+    def create_engagement(self, mode="engage"):
+        name = os.path.basename(self.folder.rstrip("/")) or "engagement"
+        try:
+            for d in ("notes", "evidence", "reports"):
+                os.makedirs(os.path.join(self.folder, d), exist_ok=True)
+            scope = os.path.join(self.folder, "SCOPE.md")
+            if not os.path.exists(scope):
+                with open(scope, "w") as f:
+                    f.write(SCOPE_TEMPLATE.format(name=name, date=time.strftime("%d %b %Y")))
+        except OSError as e:
+            return self.show_screen("⚠ COULD NOT CREATE", f"\n  {e}\n", [("◀ BACK", lambda: self.back_to_menu("engage"), True)])
+        if mode == "engage-local" and "offline" in self.parts and self.parts["offline"]["state"] != "yes":
+            return self.need_parts("local", [self.parts["offline"]])
+        self.launch(mode)
+
+    # ---------- PLAYBOOKS: pentest task guides ----------
+    def do_guide(self):
+        guides = load_guide()
+        self.open_cards("📖 PLAYBOOKS", "PICK YOUR MISSION", "good",
+                        "Each playbook shows the steps, prompts you can copy, and tips. Authorized targets only.",
+                        [("◀ BACK", lambda: self.back_to_menu("free"))])
+        if not guides:
+            self.set_banner("⚠  PLAYBOOKS NOT FOUND", "bad", f"Missing {GUIDE_FILE}")
+        for i, g in enumerate(guides):
+            b = Gtk.Button()
+            b.add_css_class("card")
+            top = Gtk.Box(spacing=10)
+            ic = Gtk.Label(label=g.get("icon", "◆"))
+            ic.add_css_class("card-icon")
+            names = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True, spacing=2)
+            n = Gtk.Label(label=g["title"].upper(), xalign=0, wrap=True)
+            n.add_css_class("card-name")
+            w = Gtk.Label(label=g.get("who", ""), xalign=0)
+            w.add_css_class("card-refill")
+            r = Gtk.Label(label=g.get("short", ""), xalign=0, wrap=True, max_width_chars=44)
+            r.add_css_class("card-role")
+            for x in (n, w, r):
+                names.append(x)
+            top.append(ic)
+            top.append(names)
+            b.set_child(top)
+            b.connect("clicked", lambda _b, gid=g["id"]: self.open_guide(gid))
+            self.cards_grid.attach(b, i % 2, i // 2, 1, 1)
+
+    def _panel(self, title):
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        box.add_css_class("panel")
+        t = Gtk.Label(label=title, xalign=0)
+        t.add_css_class("panel-title")
+        box.append(t)
+        return box
+
+    def _show_page(self, root, name="page"):
+        if getattr(self, "extra_page", None):
+            self.stack.remove(self.extra_page)
+        self.extra_page = root
+        self.stack.add_named(root, name)
+        self.stack.set_visible_child_name(name)
+
+    def copy_text(self, text, btn):
+        self.get_clipboard().set(text)
+        btn.set_label("✅ COPIED")
+        GLib.timeout_add(1500, lambda: btn.set_label("📋 COPY") or False)
+
+    def open_guide(self, gid):
+        g = next((x for x in load_guide() if x["id"] == gid), None)
+        if not g:
+            return self.do_guide()
+        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin_top=16, margin_bottom=14,
+                        margin_start=30, margin_end=30)
+        t = Gtk.Label(label=f"{g.get('icon', '')} {g['title'].upper()}", wrap=True, justify=Gtk.Justification.CENTER)
+        t.add_css_class("game-title")
+        outer.append(t)
+        who = Gtk.Label(label=g.get("who", ""))
+        who.add_css_class("banner-sub")
+        outer.append(who)
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_end=8)
+        scroller = Gtk.ScrolledWindow(vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
+        scroller.set_child(body)
+        outer.append(scroller)
+
+        if g.get("intro"):
+            box = self._panel("WHAT IT CAN DO")
+            l = Gtk.Label(label=g["intro"], xalign=0, wrap=True)
+            l.add_css_class("intro")
+            box.append(l)
+            body.append(box)
+        box = self._panel("STEP BY STEP")
+        for i, step in enumerate(g.get("steps", []), 1):
+            l = Gtk.Label(label=f"{i}.  {step}", xalign=0, wrap=True)
+            l.add_css_class("step")
+            box.append(l)
+        body.append(box)
+        if g.get("prompts"):
+            box = self._panel("EXAMPLES TO COPY  (replace the <parts> with your own)")
+            for ptxt in g["prompts"]:
+                row = Gtk.Box(spacing=10)
+                l = Gtk.Label(label=ptxt, xalign=0, wrap=True, hexpand=True)
+                l.add_css_class("prompt")
+                c = Gtk.Button(label="📋 COPY", valign=Gtk.Align.CENTER)
+                c.add_css_class("game-btn")
+                c.connect("clicked", lambda b, x=ptxt: self.copy_text(x, b))
+                row.append(l)
+                row.append(c)
+                box.append(row)
+            body.append(box)
+        if g.get("tips"):
+            box = self._panel("TIPS FOR GOOD RESULTS")
+            for tip in g["tips"]:
+                l = Gtk.Label(label=f"💡  {tip}", xalign=0, wrap=True)
+                l.add_css_class("tip")
+                box.append(l)
+            body.append(box)
+
+        btns = Gtk.Box(spacing=12, halign=Gtk.Align.CENTER)
+        mode = g.get("mode", "free")
+        label = next((m[3] for m in MODES if m[0] == mode), "AGENT")
+        go = Gtk.Button(label=f"▶ START {label}")
+        go.add_css_class("game-btn")
+        go.add_css_class("go")
+        go.connect("clicked", lambda _b: self.start(mode))
+        back = Gtk.Button(label="◀ ALL PLAYBOOKS")
+        back.add_css_class("game-btn")
+        back.connect("clicked", lambda _b: self.do_guide())
+        btns.append(go)
+        btns.append(back)
+        outer.append(btns)
+        self._show_page(outer, "guide-page")
+        GLib.idle_add(lambda: go.grab_focus() and False)
+
+    # ---------- ABOUT ----------
+    def do_monitor(self):
+        # Live readout: which free AI answered the agent's last reply, and tokens used.
+        open_terminal(HOME, "Fuel Monitor", f"{shlex.quote(CODEX_FREE)} status")
+
+    def do_about(self):
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14, margin_top=26, margin_bottom=18,
+                       margin_start=60, margin_end=60)
+        t = Gtk.Label(label="TOKEN_QUEST")
+        t.add_css_class("game-title")
+        root.append(t)
+        ed = Gtk.Label(label="// CODEX EDITION //")
+        ed.add_css_class("edition")
+        root.append(ed)
+        v = app_version()
+        sub = Gtk.Label(label=("VERSION " + v + "  ·  " if v else "") + "FREE AI PENTEST AGENT FOR OPENAI CODEX")
+        sub.add_css_class("subtitle")
+        root.append(sub)
+
+        box = self._panel("ABOUT")
+        for text in (
+                f"{APP_NAME} turns OpenAI's Codex CLI into a penetration-testing and ethical-hacking assistant. "
+                "It plans recon, runs and reads tools like nmap and sqlmap, reviews code for vulnerabilities, "
+                "helps with CTFs and writes the report, asking before it touches any target.",
+                "It runs on free AI providers through its own translator and its own keys, kept apart from Token Quest, "
+                "switching provider by itself when one runs out. Or use your ChatGPT account, or go fully air-gapped.",
+                "For authorized testing only: systems you own, or have written permission to test."):
+            l = Gtk.Label(label=text, xalign=0, wrap=True)
+            l.add_css_class("about-big")
+            box.append(l)
+        root.append(box)
+
+        box = self._panel("CREATED BY")
+        who = Gtk.Label(xalign=0)
+        who.set_markup(f"<span size='x-large' weight='heavy' foreground='#00ff41'>{CREATOR}</span>")
+        box.append(who)
+        for text in ("Open source (MIT licence): free to use, change and share.",
+                     "Ideas borrowed with thanks from the open-source projects OmniRoute and ECC.",
+                     f"{APP_NAME} is an independent project. It is not made by, or affiliated with, OpenAI. "
+                     "Codex and ChatGPT are OpenAI's products."):
+            l = Gtk.Label(label=text, xalign=0, wrap=True)
+            l.add_css_class("card-role")
+            box.append(l)
+        root.append(box)
+
+        btns = Gtk.Box(spacing=12, halign=Gtk.Align.CENTER)
+        for label, url, cls in ((f"👤 {CREATOR.upper()} ON GITHUB", CREATOR_URL, "go"), ("🌐 PROJECT PAGE", PROJECT_URL, None),
+                                ("🐞 REPORT A PROBLEM", PROJECT_URL + "/issues", None)):
+            b = Gtk.Button(label=label)
+            b.add_css_class("game-btn")
+            if cls:
+                b.add_css_class(cls)
+            b.connect("clicked", lambda _b, u=url: open_external(u))
+            btns.append(b)
+        back = Gtk.Button(label="◀ BACK")
+        back.add_css_class("game-btn")
+        back.connect("clicked", lambda _b: self.back_to_menu("free"))
+        btns.append(back)
+        root.append(btns)
+        self._show_page(root, "about")
+        GLib.idle_add(lambda: back.grab_focus() and False)
+
+    # ---------- API KEYS ----------
+    def do_keys(self):
+        provs = load_providers()
+        n = sum(has_key(p["id"]) for p in provs)
+        if not provs:
+            banner, cls, sub = "⚠  KEY LIST NOT FOUND", "bad", "Run the install line again to repair it."
+        elif n:
+            banner, cls, sub = f"🔑  {n} OF {len(provs)} CODEX KEYS ADDED", "good", \
+                "Separate from Token Quest's keys. Click a provider to add its key: the steps are inside."
+        else:
+            banner, cls, sub = "🔑  NO CODEX KEYS YET", "wait", \
+                "The agent still works with Kilo's free models. This is a separate key set from Token Quest."
+        self.open_cards("🔑 CODEX API KEYS", banner, cls, sub,
+                        [("📂 OPEN KEY FOLDER", lambda: open_external(KEY_DIR)), ("◀ BACK", lambda: self.back_to_menu("keys"))])
+        for i, p in enumerate(provs):
+            self.cards_grid.attach(self.key_card(p), i % 2, i // 2, 1, 1)
+
+    def key_card(self, p):
+        saved = has_key(p["id"])
+        st = ("ready", "SAVED") if saved else (("wait", "PAID · OPTIONAL") if p.get("kind") == "paid" else
+                                              ("wait", "OPTIONAL") if p.get("optional") else ("out", "NOT ADDED"))
+        b = Gtk.Button()
+        b.add_css_class("card")
+        b.add_css_class(st[0])
+        top = Gtk.Box(spacing=10)
+        ic = Gtk.Label(label=p.get("icon", "◆"))
+        ic.add_css_class("card-icon")
+        names = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True)
+        n = Gtk.Label(label=p["name"].upper(), xalign=0)
+        n.add_css_class("card-name")
+        r = Gtk.Label(label=p.get("role", ""), xalign=0, wrap=True, max_width_chars=38)
+        r.add_css_class("card-role")
+        names.append(n)
+        names.append(r)
+        sl = Gtk.Label(label=st[1], valign=Gtk.Align.START)
+        sl.add_css_class("state")
+        sl.add_css_class(st[0])
+        top.append(ic)
+        top.append(names)
+        top.append(sl)
+        b.set_child(top)
+        b.connect("clicked", lambda _b, pid=p["id"]: self.open_key(pid))
+        return b
+
+    def open_key(self, pid):
+        p = next((x for x in load_providers() if x["id"] == pid), None)
+        if not p:
+            return self.do_keys()
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_top=18, margin_bottom=16,
+                       margin_start=40, margin_end=40)
+        t = Gtk.Label(label=f"{p.get('icon', '')} {p['name'].upper()}")
+        t.add_css_class("game-title")
+        root.append(t)
+        role = Gtk.Label(label=p.get("role", ""))
+        role.add_css_class("banner-sub")
+        root.append(role)
+
+        how = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        how.add_css_class("panel")
+        ht = Gtk.Label(label="HOW TO GET YOUR KEY  (PAID SERVICE)" if p.get("kind") == "paid"
+                       else "HOW TO GET YOUR FREE KEY  (no credit card)", xalign=0)
+        ht.add_css_class("panel-title")
+        how.append(ht)
+        for i, step in enumerate(p.get("steps", []), 1):
+            l = Gtk.Label(label=f"{i}.  {step}", xalign=0, wrap=True)
+            l.add_css_class("step")
+            how.append(l)
+        web = Gtk.Button(label=f"🌐 OPEN {p['url'].split('//')[-1].split('/')[0].upper()}", halign=Gtk.Align.START)
+        web.add_css_class("game-btn")
+        web.connect("clicked", lambda _b: open_external(p["url"]))
+        how.append(web)
+        root.append(how)
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        box.add_css_class("panel")
+        kt = Gtk.Label(label="PASTE YOUR KEY", xalign=0)
+        kt.add_css_class("panel-title")
+        box.append(kt)
+        saved = has_key(pid)
+        note = ("A key is already saved. Pasting a new one replaces it." if saved
+                else "Not added yet." + (" Optional: it works without a key." if p.get("optional") and p.get("kind") != "search"
+                                         else " Optional." if p.get("optional") else ""))
+        nl = Gtk.Label(label=note + "  Saved only on this computer, readable by you only.", xalign=0, wrap=True)
+        nl.add_css_class("card-role")
+        box.append(nl)
+        entry = Gtk.PasswordEntry(show_peek_icon=True, hexpand=True)
+        entry.set_property("placeholder-text", "Paste the key here (Ctrl+V). It stays hidden.")
+        box.append(entry)
+        acct = None
+        if p.get("account"):
+            acct = Gtk.Entry(hexpand=True, placeholder_text="Cloudflare Account ID (32 letters and numbers)")
+            try:
+                acct.set_text(open(os.path.join(KEY_DIR, f"{pid}-account")).read().strip())
+            except OSError:
+                pass
+            box.append(acct)
+        msg = Gtk.Label(label="", xalign=0, wrap=True)
+        msg.add_css_class("key-msg")
+        box.append(msg)
+        root.append(box)
+
+        btns = Gtk.Box(spacing=12, halign=Gtk.Align.CENTER)
+        save = Gtk.Button(label="💾 SAVE & TEST")
+        save.add_css_class("game-btn")
+        save.add_css_class("go")
+        save.connect("clicked", lambda _b: self.save_key(p, entry, acct, msg, save))
+        entry.connect("activate", lambda _e: self.save_key(p, entry, acct, msg, save))
+        folder = Gtk.Button(label="📂 OPEN KEY FOLDER")
+        folder.add_css_class("game-btn")
+        folder.connect("clicked", lambda _b: open_external(KEY_DIR))
+        back = Gtk.Button(label="◀ ALL KEYS")
+        back.add_css_class("game-btn")
+        back.connect("clicked", lambda _b: self.do_keys())
+        for w in (save, folder, back):
+            btns.append(w)
+        root.append(btns)
+
+        if self.key_page:
+            self.stack.remove(self.key_page)
+        self.key_page = root
+        self.stack.add_named(root, "key")
+        self.stack.set_visible_child_name("key")
+        GLib.idle_add(lambda: entry.grab_focus() and False)
+
+    def save_key(self, p, entry, acct, msg, save_btn):
+        def say(text, cls):
+            for c in ("good", "bad", "wait"):
+                msg.remove_css_class(c)
+            msg.add_css_class(cls)
+            msg.set_text(text)
+            return False
+
+        key = re.sub(r"\s+", "", entry.get_text())
+        acc = re.sub(r"\s+", "", acct.get_text()) if acct else ""
+        if not key and not (acct and acc and has_key(p["id"])):
+            return say("Paste the key first.", "bad")
+        if key and len(key) < 12:
+            return say("That looks too short for a key. Copy the whole key and paste again.", "bad")
+        if key and p["id"] != "nova" and re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", key):
+            return say("This looks like an Amazon Nova key. Open AMAZON NOVA in the key list to save it there.", "bad")
+        if acct and acc and not re.fullmatch(r"[0-9a-fA-F]{32}", acc):
+            return say("The Account ID should be 32 letters and numbers (on the Workers AI page).", "bad")
+        if acct and not acc:
+            return say("Cloudflare also needs your Account ID (the second box).", "bad")
+        warn = ""
+        if key and p.get("prefix") and not key.startswith(p["prefix"]):
+            warn = f"  (Note: {p['name']} keys usually start with {p['prefix']}.)"
+        try:
+            if key:
+                save_private(os.path.join(KEY_DIR, f"{p['id']}-key"), key)
+            if acct:
+                save_private(os.path.join(KEY_DIR, f"{p['id']}-account"), acc)
+        except OSError as e:
+            return say(f"Could not save: {e}", "bad")
+        entry.set_text("")
+        key = None
+        save_btn.set_sensitive(False)
+        say("💾 Saved. Restarting the translator and testing the key…" + warn, "wait")
+
+        def work():
+            try:
+                test()
+            finally:
+                GLib.idle_add(lambda: save_btn.set_sensitive(True) or False)
+
+        def test():
+            try:
+                subprocess.run(["systemctl", "--user", "restart", SERVICE], timeout=60)
+            except Exception:
+                pass
+            for _ in range(45):
+                if proxy_up():
+                    break
+                time.sleep(2)
+            else:
+                GLib.idle_add(say, f"💾 Saved, but the Codex translator didn't start. Check:  journalctl --user -u {SERVICE}", "bad")
+                return
+            try:
+                pkey = open(os.path.join(KEY_DIR, "proxy-key")).read().strip()
+                body = json.dumps({"model": p["test"], "max_tokens": 50, "disable_fallbacks": True,
+                                   "messages": [{"role": "user", "content": "Reply with exactly: ok"}]}).encode()
+                req = urllib.request.Request(PROXY + "/v1/messages", body, {
+                    "content-type": "application/json", "x-api-key": pkey, "anthropic-version": "2023-06-01"})
+                urllib.request.urlopen(req, timeout=60).read()
+                GLib.idle_add(say, f"✅ Saved and working. The agent now uses {p['name']}.", "good")
+            except urllib.error.HTTPError as e:
+                text = e.read().decode(errors="replace")
+                if e.code in (401, 403) or re.search(r"invalid.{0,20}key|unauthori|authentication", text, re.I):
+                    GLib.idle_add(say, f"❌ Saved, but {p['name']} says the key is not valid. Copy it again and paste it here.", "bad")
+                elif e.code == 429 or re.search(r"limit|quota|rate", text, re.I):
+                    GLib.idle_add(say, "✅ Saved. The key works, but this provider's free limit is used up right now.", "good")
+                else:
+                    GLib.idle_add(say, f"💾 Saved, but the test failed (error {e.code}). The provider may be busy: try SCAN MODELS later.", "wait")
+            except Exception:
+                GLib.idle_add(say, "💾 Saved, but the test got no answer in time. Try SCAN MODELS later.", "wait")
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def launch(self, mode):
+        cf = shlex.quote(CODEX_FREE)
+        cmds = {"free": ("Codex Agent", cf), "fast": ("Codex Quick Ops", f"{cf} fast"),
+                "pro": ("Codex Pro", "codex"),
+                "local": ("Codex Air-gapped", f"{cf} offline"), "big": ("Codex Air-gapped+", f"{cf} offline-big"),
+                "engage": ("Engagement", f"{cf} {shlex.quote(ENGAGE_PROMPT)}"),
+                "engage-local": ("Engagement (air-gapped)", f"{cf} offline {shlex.quote(ENGAGE_PROMPT)}")}
+        title, cmd = cmds[mode]
+        folder = self.folder
+        term = open_terminal(folder, title, cmd)
+        name = os.path.basename(folder.rstrip("/")) or folder
+        self.show_screen("▶ DEPLOYING…", f"\n\n   [+] {title.upper()}\n\n   [+] target dir: {name}\n\n   [*] opening terminal ...\n"
+                         "   [*] this launcher closes by itself.", [])
+        if STAY_WITH_TERMINAL and term.args[0] == "gnome-terminal":
+            def hide():
+                self.set_visible(False)      # out of sight, but still running, so Windows keeps Ubuntu on
+                GLib.timeout_add_seconds(2, wait_for_terminal)
+                return False
+
+            def wait_for_terminal():
+                if term.poll() is None:      # gnome-terminal --wait ends when its window is closed
+                    return True
+                self.close()
+                return False
+            GLib.timeout_add(1400, hide)
+        else:
+            GLib.timeout_add(1400, lambda: self.close() or False)
+
+    def confirm_offline(self, mode):
+        need = 15 if mode == "big" else 4
+        ram = free_ram_gb()
+        text = ("\n  Air-gapped mode runs entirely on this laptop: nothing you or the\n"
+                "  agent sees leaves this machine. Best for sensitive client data.\n\n"
+                "  • First reply: about 1-2 minutes (longer for the big model).\n"
+                "  • Later replies are quicker.\n"
+                "  • Small model: good for small edits and questions, not big projects.\n"
+                "  • Keep the laptop plugged in.\n\n"
+                f"  Free RAM now: {ram} GB   (needs about {need} GB)\n")
+        if ram < need:
+            text += "\n  ⚠  NOT ENOUGH FREE RAM - close Chrome or other big apps first.\n"
+        self.show_screen("📴 AIR-GAPPED MODE", text,
+                         [("▶ START", lambda: self.launch(mode), True), ("◀ BACK", lambda: self.back_to_menu(mode), False)])
+
+    def do_usage(self, details=False):
+        self.busy = True
+        self.open_cards("🔋 ENERGY // CODEX KEYS", "CHECKING ENERGY…", "wait", "", [("🔑 API KEYS", self.do_keys), ("◀ BACK", lambda: self.back_to_menu("usage"))])
+
+        def work():
+            try:
+                out = subprocess.run([USAGE_CMD, "--no-live"], capture_output=True, text=True, timeout=60).stdout
+            except Exception:
+                out = ""
+            GLib.idle_add(done, parse_energy(out))
+
+        def done(bars):
+            self.busy = False
+            main = [b for b in bars if b[0] != "Groq" and b[2] != "NOKEY"]
+            ready = [b for b in main if b[2] in ("YES", "BUSY")]
+            nokey = sum(1 for b in bars if b[2] == "NOKEY")
+            extra = f" {nokey} more {'have' if nokey > 1 else 'has'} no key yet: add {'them' if nokey > 1 else 'it'} in API KEYS." if nokey else ""
+            if not bars:
+                self.set_banner("⚠  COULD NOT READ ENERGY", "bad", "Try again in a moment.")
+            elif ready:
+                self.set_banner("✅  AGENT IS FUELLED", "good",
+                                f"{len(ready)} of {len(main)} providers have energy. If one runs out, the next one takes over automatically.{extra}")
+            else:
+                self.set_banner("❌  OUT OF FREE ENERGY TODAY", "bad",
+                                "Use OpenAI Pro or Air-gapped until a provider refills (see the cards)." + extra)
+            order = ["Munito", "Google Gemini", "Z.ai GLM", "OpenRouter/NVIDIA", "Cloudflare", "Kilo Gateway", "Amazon Nova", "Groq"]
+            bars.sort(key=lambda b: (b[2] == "NOKEY", order.index(b[0]) if b[0] in order else 99))   # providers without a key last
+            for i, (name, frac, status, detail) in enumerate(bars):
+                self.cards_grid.attach(self.energy_card(name, frac, status, detail), i % 2, i // 2, 1, 1)
+            return False
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def do_check(self):
+        self.busy = True
+        self.open_cards("📡 SCAN MODELS", "SCANNING…  sending each free model a tiny question", "wait", "",
+                        [("◀ BACK", lambda: self.back_to_menu("check"))])
+
+        try:
+            key = open(os.path.join(KEY_DIR, "proxy-key")).read().strip()
+            names = re.findall(r"^  - model_name: (\S+)", open(PROXY_CONFIG).read(), re.M)
+        except OSError as e:
+            self.set_banner(f"⚠  {e}", "bad")
+            self.busy = False
+            return
+        names = [n for n in names if n in MODEL_INFO]
+        lamps = {}
+        for i, m in enumerate(names):
+            title, prov, job = MODEL_INFO[m]
+            card = Gtk.Box(spacing=10)
+            card.add_css_class("card")
+            lamp = Gtk.Label(label="●")
+            lamp.add_css_class("lamp")
+            lamp.add_css_class("wait")
+            txt = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True)
+            t = Gtk.Label(label=title.upper(), xalign=0, ellipsize=Pango.EllipsizeMode.END, max_width_chars=17)
+            t.add_css_class("card-name")
+            r = Gtk.Label(label=f"{prov} · {job}", xalign=0, ellipsize=Pango.EllipsizeMode.END, max_width_chars=22)
+            r.add_css_class("card-role")
+            txt.append(t)
+            txt.append(r)
+            st = Gtk.Label(label="…", valign=Gtk.Align.CENTER)
+            st.add_css_class("state")
+            st.add_css_class("wait")
+            card.append(lamp)
+            card.append(txt)
+            card.append(st)
+            self.cards_grid.attach(card, i % 3, i // 3, 1, 1)
+            lamps[m] = (card, lamp, st)
+
+        def light(m, cls, word, secs):
+            card, lamp, st = lamps[m]
+            for w in (lamp, st):
+                w.remove_css_class("wait")
+                w.add_css_class(cls)
+            card.add_css_class(cls)
+            st.set_text(f"✓ {secs:.0f}s" if cls == "ready" else word)
+            return False
+
+        def work():
+            if not proxy_up():
+                GLib.idle_add(self.set_banner, "WAKING THE FREE ENGINE (:4001)…", "wait")
+                subprocess.run(["systemctl", "--user", "start", SERVICE])
+                for _ in range(30):
+                    if proxy_up():
+                        break
+                    time.sleep(2)
+            results = {}
+
+            def one(m):
+                body = json.dumps({"model": m, "max_tokens": 200, "disable_fallbacks": True,
+                                   "messages": [{"role": "user", "content": "Reply with exactly: ok"}]}).encode()
+                req = urllib.request.Request(PROXY + "/v1/messages", body, {
+                    "content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01"})
+                t = time.time()
+                try:
+                    urllib.request.urlopen(req, timeout=30).read()
+                    results[m] = ("ready", "ONLINE")
+                except urllib.error.HTTPError as e:
+                    msg = e.read().decode(errors="replace")
+                    if re.search(r"per.?day|daily|1113|PerDay", msg, re.I):
+                        results[m] = ("out", "USED UP")
+                    elif e.code in (429, 503, 529):
+                        results[m] = ("out", "USED UP") if used_up(m) else ("busy", "BUSY")
+                    else:
+                        results[m] = ("out", f"ERROR {e.code}")
+                except Exception:
+                    results[m] = ("busy", "SLOW")
+                GLib.idle_add(light, m, results[m][0], results[m][1], time.time() - t)
+
+            threads = [threading.Thread(target=one, args=(m,), daemon=True) for m in names]
+            for th in threads:
+                th.start()
+            for th in threads:
+                th.join()
+            ok = sum(r[0] == "ready" for r in results.values())
+            if ok:
+                GLib.idle_add(self.set_banner, f"✅  {ok} OF {len(names)} MODELS ONLINE", "good",
+                              "Yellow or red ones are fine: the agent skips them and uses a green one.")
+            else:
+                GLib.idle_add(self.set_banner, "❌  NO FREE MODEL ANSWERED", "bad",
+                              "Check your internet or your Codex keys, or use OpenAI Pro / Air-gapped.")
+            GLib.idle_add(lambda: setattr(self, "busy", False) or False)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def pick_folder(self, then=None, title="Choose your project folder"):
+        dlg = Gtk.FileDialog(title=title, modal=True)
+        start_dir = self.folder if os.path.isdir(self.folder) else HOME
+        dlg.set_initial_folder(Gio.File.new_for_path(start_dir))
+        try:
+            dlg.set_accept_label("Open here")
+        except Exception:
+            pass
+
+        def done(d, res):
+            try:
+                f = d.select_folder_finish(res)
+            except GLib.Error:
+                return
+            if f and f.get_path() and os.path.isdir(f.get_path()):
+                self.folder = f.get_path()
+                with open(LAST_DIR_FILE, "w") as fh:
+                    fh.write(self.folder)
+                self.update_hud()
+                if then:
+                    then()
+
+        dlg.select_folder(self, None, done)
+
+    def on_key(self, _ctl, keyval, _code, _state):
+        name = Gdk.keyval_name(keyval) or ""
+        on_menu = self.stack.get_visible_child_name() == "menu"
+        if name == "Escape":
+            if on_menu:
+                self.close()
+            elif self.stack.get_visible_child_name() == "key":
+                self.do_keys()
+            elif self.stack.get_visible_child_name() == "guide-page":
+                self.do_guide()
+            elif not self.busy:
+                self.back_to_menu()
+            return True
+        if not on_menu:
+            return False
+        for mid, key, *_ in MODES:
+            if name == key or name.upper() == key or name == f"KP_{key}":   # letter keys (e.g. P) match either case
+                self.tiles[mid].grab_focus()
+                self.start(mid)
+                return True
+        if name in ("f", "F"):
+            self.pick_folder()
+            return True
+        if name in ("r", "R"):
+            self.refresh_energy()
+            return True
+        if name in ("h", "H", "question"):
+            self.do_guide()
+            return True
+        if name in ("m", "M"):
+            self.do_monitor()
+            return True
+        if name in ("a", "A"):
+            self.do_about()
+            return True
+        return False
+
+
+class App(Gtk.Application):
+    def __init__(self):
+        flags = Gio.ApplicationFlags.DEFAULT_FLAGS
+        if "--snapshot" in sys.argv:      # test copy: don't hand over to an open launcher
+            flags |= Gio.ApplicationFlags.NON_UNIQUE
+        super().__init__(application_id="local.tokenquest.codex", flags=flags)
+
+    def do_activate(self):
+        # a hidden window is one waiting for its terminal (Windows): opening TokenQuest again gets a fresh menu
+        shown = [w for w in self.get_windows() if w.get_visible()]
+        win = shown[0] if shown else None
+        if not win:
+            if not getattr(self, "css_done", False):
+                css = Gtk.CssProvider()
+                css.load_from_string(CSS)
+                Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), css,
+                                                          Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+                self.css_done = True
+            win = Launcher(self)
+        win.present()
+        if len(sys.argv) > 2 and sys.argv[1] == "--snapshot":   # testing: save a picture of the window, then quit
+            GLib.timeout_add(3500, self.snapshot, win, sys.argv[2])
+
+    def snapshot(self, win, path):
+        if len(sys.argv) > 3:                      # optional: open a screen first (e.g. "local")
+            win.start(sys.argv[3])
+            sys.argv = sys.argv[:3]
+            GLib.timeout_add(int(os.environ.get("SNAPDELAY", "2500")), self.snapshot, win, path)
+            return False
+        paint = Gtk.WidgetPaintable.new(win)
+        w, h = win.get_width(), win.get_height()
+        snap = Gtk.Snapshot()
+        scale = float(os.environ.get("SNAPSCALE", "1"))   # e.g. 2 = sharper pictures for docs
+        if scale != 1:
+            snap.scale(scale, scale)
+        paint.snapshot(snap, w, h)
+        node = snap.to_node()
+        tex = win.get_native().get_renderer().render_texture(node, None)
+        tex.save_to_png(path)
+        self.quit()
+        return False
+
+
+if __name__ == "__main__":
+    App().run(None)

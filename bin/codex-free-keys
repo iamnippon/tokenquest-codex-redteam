@@ -1,0 +1,49 @@
+#!/bin/bash
+# Token Quest: Codex Edition - add or change the keys Codex uses (separate from Token Quest's).
+# Keys are saved only on this
+# computer, in ~/.codex-free/tq/<provider>-key (readable by you only). Token Quest's keys in ~/.claude-free are never read or changed.
+K="$HOME/.codex-free/tq"; mkdir -p "$K"; chmod 700 "$K"
+ask() {  # provider, label, url
+  local f="$K/$1-key" state="not set"
+  [ -s "$f" ] && state="saved"
+  echo
+  echo "$2  (currently: $state)"
+  echo "  Free key: $3"
+  read -rsp "  Paste key (input hidden), or press Enter to keep/skip: " KEY < /dev/tty; echo
+  KEY="$(printf '%s' "$KEY" | tr -d '[:space:]')"
+  # An Amazon Nova key (8-4-4-4-12 letters/numbers) pasted at another question goes to Nova instead,
+  # so it can't replace that provider's key by mistake.
+  if [ -n "$KEY" ] && [ "$1" != nova ] && [[ "$KEY" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]; then
+    f="$K/nova-key"; echo "  This looks like an Amazon Nova key: saved as your Nova key, your $1 key is unchanged."
+    (umask 077; printf '%s' "$KEY" > "$f"); unset KEY; return
+  fi
+  if [ -n "$KEY" ]; then
+    (umask 077; printf '%s' "$KEY" > "$f"); echo "  saved (${#KEY} characters)"
+  fi
+  unset KEY
+}
+askid() {  # file, label, hint  (not secret, shown while typing)
+  local f="$K/$1" state="not set"
+  [ -s "$f" ] && state="saved"
+  echo "  $2  (currently: $state)"
+  read -rp "  $3: " V < /dev/tty
+  V="$(printf '%s' "$V" | tr -d '[:space:]')"
+  [ -n "$V" ] && { (umask 077; printf '%s' "$V" > "$f"); echo "  saved"; }
+}
+echo "Token Quest: Codex Edition keys (separate from your Token Quest keys). Use at least one; more keys = more free AI per day."
+echo "Codex Free picks the best model for each job and switches when one runs out."
+ask munito     "Munito AI (main brain: ~6M free tokens/day)" "https://munito.ai  (sign up -> API keys)"
+ask gemini     "Google Gemini (reads images, first backup)" "https://aistudio.google.com/apikey"
+ask zai        "Z.ai GLM (fast backup)" "https://z.ai/manage-apikey/apikey-list"
+ask openrouter "OpenRouter (NVIDIA Nemotron; set a \$0 credit limit)" "https://openrouter.ai/settings/keys"
+ask cloudflare "Cloudflare Workers AI (emergency backup; token with 'Workers AI' permission)" "https://dash.cloudflare.com/profile/api-tokens"
+if [ -s "$K/cloudflare-key" ]; then
+  askid cloudflare-account "Cloudflare account ID (32 letters/numbers, on the Workers AI page)" "Account ID, or Enter to keep/skip"
+fi
+ask groq       "Groq (very fast, small background jobs)" "https://console.groq.com/keys"
+ask kilo       "Kilo Gateway (free NVIDIA Nemotron + Meta Muse; optional, works without a key)" "https://app.kilo.ai  (sign in -> Your Profile -> API key at the bottom)"
+ask tavily     "Tavily (internet search for claude-search: 1,000 free searches a month; optional)" "https://app.tavily.com  (sign up -> copy the key starting tvly-)"
+ask nova       "Amazon Nova (Nova 2 Lite 500 requests/day + Nova Pro for images)" "https://nova.amazon.com/dev  (sign in -> Generate Key)"
+if systemctl --user is-active --quiet codex-free-proxy; then
+  systemctl --user restart codex-free-proxy && echo && echo "Codex translator restarted with the new keys."
+fi

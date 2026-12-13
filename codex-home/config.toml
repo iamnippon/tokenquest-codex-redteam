@@ -1,0 +1,56 @@
+# Token Quest: Codex Edition — Codex on free models.
+# This folder is Codex's home ONLY when started with `codex-free` (CODEX_HOME=~/.codex-free),
+# so your normal `codex` (ChatGPT login, ~/.codex) is never touched.
+# All models go through the Codex Edition translator (LiteLLM, 127.0.0.1:4001), which holds
+# its OWN keys (~/.codex-free/tq, set with codex-free-keys) and switches provider when one runs out.
+
+model = "auto"                 # the translator picks the best free model for each request
+model_provider = "tokenquest"
+web_search = "disabled"        # free providers don't offer OpenAI's hosted web search
+model_context_window = 128000
+model_auto_compact_token_limit = 100000
+model_reasoning_summary = "none"
+check_for_update_on_startup = false
+personality = "pragmatic"
+show_raw_agent_reasoning = true   # show the offline models' raw thinking when they emit it
+
+[model_providers.tokenquest]
+name = "Token Quest (free translator)"
+base_url = "http://127.0.0.1:4001/v1"
+env_key = "TOKENQUEST_KEY"
+wire_api = "responses"
+stream_idle_timeout_ms = 300000
+request_max_retries = 2
+
+# Offline models on this laptop's CPU read Codex's ~7,400-token prompt at ~25 tokens/s, so the
+# first word can take 5+ minutes. This provider waits up to 30 min and never re-sends (a retry
+# would make the model start reading from scratch again).
+[model_providers.tokenquest-local]
+name = "Token Quest (offline, this laptop)"
+base_url = "http://127.0.0.1:4001/v1"
+env_key = "TOKENQUEST_KEY"
+wire_api = "responses"
+stream_idle_timeout_ms = 1800000
+request_max_retries = 0
+stream_max_retries = 0
+
+# Modes:  codex-free fast | offline | offline-big
+[profiles.fast]
+model = "auto-fast"
+
+[profiles.offline]
+model = "local-qwen"
+model_provider = "tokenquest-local"
+model_context_window = 32768
+model_auto_compact_token_limit = 24000
+
+[profiles.offline-big]
+model = "local-gpt-oss"
+model_provider = "tokenquest-local"
+model_context_window = 32768
+model_auto_compact_token_limit = 24000
+
+# Note: the abliterated Qwen 4B is intentionally NOT a Token Quest mode. It lives only in the
+# standalone "Qwen 3.5 Abliterated 4B" app (~/.local/bin/ollama-qwen4b) for isolated offline chat.
+
+# Per-project trust is added by Codex itself the first time you run it in a folder.

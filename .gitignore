@@ -1,0 +1,22 @@
+# Secrets and personal data NEVER belong in this repo.
+# Each user's API keys live ONLY on their own device, in ~/.codex-free/tq/ (chmod 700).
+*-key
+*.key
+*-account
+proxy-key
+.env
+# Runtime state / logs
+*.log
+usage.log*
+policy.log*
+learned.json
+history.jsonl
+*.sqlite
+*.sqlite-*
+sessions/
+__pycache__/
+*.pyc
+venv/
+.venv/
+*.bak
+*.bak-*

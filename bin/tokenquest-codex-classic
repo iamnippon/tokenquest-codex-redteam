@@ -1,0 +1,154 @@
+#!/bin/bash
+# Token Quest: Codex Edition launcher (classic zenity menu, used when the GTK game launcher can't start).
+# Pick a mode and an engagement folder, then open OpenAI Codex in a terminal. Same modes as the game
+# launcher. Has its own translator and keys, separate from Token Quest (Claude).
+# Needs: zenity, gnome-terminal. Nothing runs in the background; checks only happen when you click them.
+
+export PATH="$HOME/.local/bin:$HOME/.npm-global/bin:$PATH"
+TITLE="Token Quest: Codex Edition"
+CONF_DIR="$HOME/.config/tokenquest-codex"
+LAST_DIR_FILE="$CONF_DIR/last-folder"   # same file as the game launcher, so both remember the same folder
+GAME="$HOME/.local/bin/tokenquest-codex-game"
+POLICY="$HOME/.codex-free/policy.py"
+POLICY_LOG="$HOME/.codex-free/tq/policy.log"
+mkdir -p "$CONF_DIR"
+
+proxy_up() { curl -s -m 3 -o /dev/null "http://127.0.0.1:4001/health/liveliness"; }
+
+pick_folder() {
+  local start="$HOME/Projects" dir
+  [ -s "$LAST_DIR_FILE" ] && [ -d "$(cat "$LAST_DIR_FILE")" ] && start="$(cat "$LAST_DIR_FILE")"
+  [ -d "$start" ] || start="$HOME"
+  dir=$(zenity --file-selection --directory --title="$TITLE - choose your engagement folder" --filename="$start/") || return 1
+  [ -d "$dir" ] || return 1
+  printf '%s' "$dir" > "$LAST_DIR_FILE"
+  printf '%s' "$dir"
+}
+
+open_terminal() {  # folder, window title, command
+  local profile=()
+  gsettings get org.gnome.Terminal.ProfilesList list >/dev/null 2>&1 \
+    && dconf dump /org/gnome/terminal/legacy/profiles:/ 2>/dev/null | grep -q "visible-name='Claude Game'" \
+    && profile=(--profile="Claude Game")
+  gnome-terminal "${profile[@]}" --title="$2" --working-directory="$1" -- \
+    bash -ic "$3; echo; echo '[$2 finished - you can type commands here or close this window]'; exec bash" &
+}
+
+show_text() {  # title, command
+  local out; out=$(mktemp)
+  ( echo "# Working..."; eval "$2" > "$out" 2>&1; echo 100 ) \
+    | zenity --progress --pulsate --auto-close --no-cancel --title="$TITLE" --width=420 --text="$1..."
+  zenity --text-info --title="$TITLE - $1" --width=820 --height=460 --font="Monospace 10" --filename="$out"
+  rm -f "$out"
+}
+
+# Read a text constant (SCOPE_TEMPLATE, ENGAGE_PROMPT) from the game launcher without importing GTK,
+# so both launchers use the same wording. Prints nothing if it can't.
+game_const() {
+  python3 -I - "$GAME" "$1" <<'PY' 2>/dev/null
+import ast, sys
+tree = ast.parse(open(sys.argv[1]).read())
+for node in tree.body:
+    if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == sys.argv[2] for t in node.targets):
+        print(ast.literal_eval(node.value), end="")
+PY
+}
+
+# Create notes/ evidence/ reports/ and SCOPE.md (never overwrites anything).
+make_engagement() {  # folder
+  local dir="$1" name tpl
+  name=$(basename "$dir")
+  mkdir -p "$dir/notes" "$dir/evidence" "$dir/reports" || return 1
+  [ -e "$dir/SCOPE.md" ] && return 0
+  tpl=$(game_const SCOPE_TEMPLATE)
+  if [ -n "$tpl" ]; then
+    NAME="$name" DATE="$(date '+%d %b %Y')" TPL="$tpl" python3 -I -c \
+      'import os; print(os.environ["TPL"].format(name=os.environ["NAME"], date=os.environ["DATE"]), end="")' \
+      > "$dir/SCOPE.md" && return 0
+  fi
+  cat > "$dir/SCOPE.md" <<EOF
+# Engagement scope: $name  ($(date '+%d %b %Y'))
+
+## Authorization
+- Client / system owner:
+- Written authorization (where it is kept):
+- Testing window:
+
+## In-scope targets
+
+## Out of scope
+
+## Rules of engagement
+- No denial of service, destructive payloads, persistence or social engineering unless listed here.
+
+## Out of scope, seen
+EOF
+}
+
+if ! command -v codex >/dev/null; then
+  zenity --question --title="$TITLE" --width=440 \
+    --text="Codex isn't installed yet.\n\nInstall it now? (about 100 MB, runs: npm install -g @openai/codex)" || exit 0
+  open_terminal "$HOME" "Installing Codex" "npm install -g @openai/codex"
+  exit 0
+fi
+
+while true; do
+  state="running"; proxy_up || state="sleeping (starts automatically when needed)"
+  choice=$(zenity --list --radiolist --title="$TITLE" --width=760 --height=520 \
+    --text="What do you want to start?\n<small>Free translator: $state</small>" \
+    --column="" --column="Option" --column="What it is" --hide-column=2 --print-column=2 \
+    TRUE  free    "Agent - online, free, picks the model for you" \
+    FALSE fast    "Quick ops - fast model for small jobs" \
+    FALSE pro     "OpenAI Pro - your ChatGPT account (real OpenAI models)" \
+    FALSE local   "Air-gapped - offline, nothing leaves this laptop (first reply ~1-2 min)" \
+    FALSE big     "Air-gapped+ - stronger offline model; needs ~16 GB free RAM" \
+    FALSE engage  "New engagement - create SCOPE.md, notes/, evidence/, reports/ and start" \
+    FALSE usage   "Free usage left today (Codex Edition keys)" \
+    FALSE check   "Check which free models are working" \
+    FALSE keys    "Add or change the Codex Edition keys" \
+    FALSE policy  "Request policy - edit policy.py and watch its log") || exit 0
+  [ -z "$choice" ] && exit 0
+  case "$choice" in
+    usage)  show_text "Free usage" "$HOME/.local/bin/codex-free usage --no-live"; continue ;;
+    keys)   open_terminal "$HOME" "Codex Edition keys" "codex-free-keys"; continue ;;
+    check)  show_text "Model check" "$HOME/.local/bin/codex-free check"; continue ;;
+    policy)
+      mkdir -p "$(dirname "$POLICY_LOG")"; touch "$POLICY_LOG"
+      if [ -e "$POLICY" ]; then
+        xdg-open "$POLICY" >/dev/null 2>&1 &
+      else
+        zenity --warning --title="$TITLE" --width=420 \
+          --text="policy.py is missing.\nOpen the game launcher (tokenquest-codex) and choose POLICY to create it."
+      fi
+      open_terminal "$(dirname "$POLICY_LOG")" "policy.log" \
+        "echo 'Live request-policy log. Edits to policy.py apply on the next request. Ctrl-C to stop.'; echo; tail -n 40 -f $(printf '%q' "$POLICY_LOG")"
+      continue ;;
+  esac
+  break
+done
+
+case "$choice" in
+  local|big)
+    avail=$(free -g | awk '/Mem/{print $7}')
+    case "$choice" in big) need=15 ;; *) need=4 ;; esac
+    msg="Air-gapped mode runs entirely on this laptop.\n\n• First reply: about 1-2 minutes.\n• Small model: fine for small edits, not big projects.\n• Free RAM now: ${avail} GB (needs about ${need} GB)."
+    [ "$avail" -lt "$need" ] && msg="$msg\n\n<b>Not enough free RAM - close Chrome or other big apps first.</b>"
+    zenity --question --title="$TITLE" --width=480 --text="$msg\n\nContinue?" || exit 0 ;;
+  engage)
+    zenity --question --title="$TITLE" --width=480 --text="New engagement.\n\n• Creates SCOPE.md, notes/, evidence/, reports/ in the folder you pick (nothing existing is changed).\n• Test ONLY systems you own or have WRITTEN permission to test.\n• Free cloud AIs see what you send them; for client data use Air-gapped or OpenAI Pro.\n• The agent asks before running anything against a target.\n\nContinue?" || exit 0 ;;
+esac
+
+dir=$(pick_folder) || exit 0
+case "$choice" in
+  free)  open_terminal "$dir" "Codex Agent" "codex-free" ;;
+  fast)  open_terminal "$dir" "Codex Quick Ops" "codex-free fast" ;;
+  pro)   open_terminal "$dir" "Codex Pro" "codex" ;;
+  local) open_terminal "$dir" "Codex Air-gapped" "codex-free offline" ;;
+  big)   open_terminal "$dir" "Codex Air-gapped+" "codex-free offline-big" ;;
+  engage)
+    make_engagement "$dir" || { zenity --error --title="$TITLE" --text="Could not create the engagement files in:\n$dir"; exit 1; }
+    prompt=$(game_const ENGAGE_PROMPT)
+    [ -n "$prompt" ] || prompt="New engagement. Read SCOPE.md first. If the authorization, in-scope targets or rules of engagement are missing, help me fill them in before anything else. Then propose a recon plan for the in-scope targets only, and wait for my go-ahead before running anything against them."
+    open_terminal "$dir" "Engagement" "codex-free $(printf '%q' "$prompt")" ;;
+esac
+exit 0

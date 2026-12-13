@@ -1,0 +1,65 @@
+#!/bin/bash
+# Token Quest: Codex Edition - version history for the project files.
+# The files stay where they are (~/.local/bin, ~/.codex-free, ...); git keeps its history in
+# ~/.local/share/tokenquest-codex.git. Only the files listed in FILES are tracked: keys, logs,
+# sessions and databases never are (a pre-commit check also refuses them).
+#
+#   tokenquest-codex-git save "what I changed"   snapshot all project files
+#   tokenquest-codex-git log                      list snapshots
+#   tokenquest-codex-git diff                     what changed since the last snapshot
+#   tokenquest-codex-git restore FILE [SNAPSHOT]  put FILE back as it was (default: last snapshot)
+#   tokenquest-codex-git <any git command>        e.g.  status, show HEAD~1
+GIT_DIR="$HOME/.local/share/tokenquest-codex.git"
+FILES=(
+  .local/bin/tokenquest-codex
+  .local/bin/tokenquest-codex-game
+  .local/bin/tokenquest-codex-classic
+  .local/bin/tokenquest-codex-git
+  .local/bin/codex-free
+  .local/bin/codex-free-keys
+  .local/bin/codex-free-status
+  .local/share/codex-free-proxy/run.sh
+  .local/share/claude-free-proxy/config.yaml
+  .local/share/claude-free-proxy/usage_logger.py
+  .local/share/applications/tokenquest-codex.desktop
+  .local/share/icons/tokenquest-codex.svg
+  .config/systemd/user/codex-free-proxy.service
+  .config/tokenquest-codex/guide.json
+  .codex-free/AGENTS.md
+  .codex-free/config.toml
+  .codex-free/policy.py
+  .codex-free/rules/default.rules
+  .codex-free/tq/limits.json
+)
+g() { git --git-dir="$GIT_DIR" --work-tree="$HOME" -C "$HOME" "$@"; }
+
+if [ ! -d "$GIT_DIR" ]; then
+  git init -q --bare "$GIT_DIR" || exit 1
+  g config core.bare false
+  g config status.showUntrackedFiles no
+  cat > "$GIT_DIR/hooks/pre-commit" <<'HOOK'
+#!/bin/bash
+# Refuse secrets: key files, the key folder (except limits.json), logs, databases.
+bad=$(git diff --cached --name-only --diff-filter=ACMR \
+  | grep -E -e '-key$' -e '/tq/' -e '\.log$' -e '\.sqlite' -e 'history\.jsonl$' -e '/sessions/' \
+  | grep -vx '\.codex-free/tq/limits\.json')
+if [ -n "$bad" ]; then echo "Refusing to commit possible secrets:"; echo "$bad"; exit 1; fi
+HOOK
+  chmod +x "$GIT_DIR/hooks/pre-commit"
+fi
+
+case "${1:-}" in
+  save)
+    shift
+    existing=(); for f in "${FILES[@]}"; do [ -e "$HOME/$f" ] && existing+=("$f"); done
+    g add -- "${existing[@]}" || exit 1
+    if g diff --cached --quiet; then echo "Nothing changed since the last snapshot."; exit 0; fi
+    g commit -q -m "${1:-Snapshot $(date '+%Y-%m-%d %H:%M')}" && g log -1 --format='Saved snapshot %h: %s' ;;
+  log)     g log --format='%h  %ad  %s' --date=format:'%Y-%m-%d %H:%M' ;;
+  diff)    shift; g diff "$@" ;;
+  restore) [ -n "${2:-}" ] || { echo "Usage: tokenquest-codex-git restore FILE [SNAPSHOT]"; exit 1; }
+           f="$(realpath -m --relative-to="$HOME" "$2")"
+           g checkout "${3:-HEAD}" -- "$f" && echo "Restored $f from ${3:-the last snapshot}." ;;
+  ""|-h|--help|help) awk 'NR==1{next} /^#/{sub(/^# ?/,""); print; next} {exit}' "$0" ;;
+  *)       g "$@" ;;
+esac
