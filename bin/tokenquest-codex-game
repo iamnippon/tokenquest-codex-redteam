@@ -1835,7 +1835,12 @@ class App(Gtk.Application):
         if scale != 1:
             snap.scale(scale, scale)
         paint.snapshot(snap, w, h)
-        node = snap.to_node()
+        node = snap.to_node() if (w and h) else None
+        if node is None:                      # first compositor frame can be empty: retry briefly
+            self._snap_tries = getattr(self, "_snap_tries", 0) + 1
+            if self._snap_tries < 10:
+                GLib.timeout_add(500, self.snapshot, win, path)
+                return False
         tex = win.get_native().get_renderer().render_texture(node, None)
         tex.save_to_png(path)
         self.quit()

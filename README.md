@@ -19,6 +19,10 @@
 
 ![Token Quest: Codex Edition — boot sequence](docs/banner.svg)
 
+![The Token Quest: Codex Edition launcher](docs/screenshots/launcher.png)
+
+<sub>The hacker-terminal launcher: free/offline AI modes, scoped engagements, the pentest toolkit, a live energy meter, and your request policy — all a keypress away.</sub>
+
 ---
 
 ## ⚡ Quick start
@@ -122,6 +126,8 @@ codex-free stop            stop the Codex translator (restarts on next run)
 Anything else is passed straight to `codex`, e.g. `codex-free exec "review this repo for auth bugs"`.
 
 A fast hacker **boot splash** plays when the agent starts (matrix rain, a typed `./codex-free --engage`, a `[ OK ]` boot log). Press any key to skip it, run it on its own with `codex-free-splash`, or turn it off with `export CODEX_SPLASH=0`.
+
+![codex-free-splash boot animation](docs/splash.gif)
 
 ## 🗝️ Your keys stay on your device
 
